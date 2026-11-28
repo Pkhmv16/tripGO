@@ -16,6 +16,11 @@ type queue interface {
 	TryEnqueue(context.Context, trip.PositionCandidate) EnqueueResult
 }
 
+type taskQueue interface {
+	Next(context.Context) (*Task, bool)
+	Done(*Task)
+}
+
 type ticker interface {
 	Ticks() <-chan time.Time
 	Stop()

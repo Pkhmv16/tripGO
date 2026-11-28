@@ -16,7 +16,7 @@ import (
 )
 
 type Pool struct {
-	queue          *Queue
+	queue          taskQueue
 	push           pushGateway
 	workers        int
 	requestTimeout time.Duration
@@ -27,7 +27,7 @@ type Pool struct {
 	active         atomic.Int64
 }
 
-func NewPool(queue *Queue, push pushGateway, workers int, requestTimeout time.Duration, logger *slog.Logger, tracer trace.Tracer, requests metric.Int64Counter, duration metric.Float64Histogram) *Pool {
+func NewPool(queue taskQueue, push pushGateway, workers int, requestTimeout time.Duration, logger *slog.Logger, tracer trace.Tracer, requests metric.Int64Counter, duration metric.Float64Histogram) *Pool {
 	return &Pool{
 		queue: queue, push: push, workers: workers, requestTimeout: requestTimeout,
 		logger: logger, tracer: tracer, requests: requests, duration: duration,

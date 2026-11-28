@@ -96,6 +96,57 @@ func (mr *MockqueueMockRecorder) TryEnqueue(arg0, arg1 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TryEnqueue", reflect.TypeOf((*Mockqueue)(nil).TryEnqueue), arg0, arg1)
 }
 
+// MocktaskQueue is a mock of taskQueue interface.
+type MocktaskQueue struct {
+	ctrl     *gomock.Controller
+	recorder *MocktaskQueueMockRecorder
+	isgomock struct{}
+}
+
+// MocktaskQueueMockRecorder is the mock recorder for MocktaskQueue.
+type MocktaskQueueMockRecorder struct {
+	mock *MocktaskQueue
+}
+
+// NewMocktaskQueue creates a new mock instance.
+func NewMocktaskQueue(ctrl *gomock.Controller) *MocktaskQueue {
+	mock := &MocktaskQueue{ctrl: ctrl}
+	mock.recorder = &MocktaskQueueMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MocktaskQueue) EXPECT() *MocktaskQueueMockRecorder {
+	return m.recorder
+}
+
+// Done mocks base method.
+func (m *MocktaskQueue) Done(arg0 *positions.Task) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Done", arg0)
+}
+
+// Done indicates an expected call of Done.
+func (mr *MocktaskQueueMockRecorder) Done(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Done", reflect.TypeOf((*MocktaskQueue)(nil).Done), arg0)
+}
+
+// Next mocks base method.
+func (m *MocktaskQueue) Next(arg0 context.Context) (*positions.Task, bool) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Next", arg0)
+	ret0, _ := ret[0].(*positions.Task)
+	ret1, _ := ret[1].(bool)
+	return ret0, ret1
+}
+
+// Next indicates an expected call of Next.
+func (mr *MocktaskQueueMockRecorder) Next(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Next", reflect.TypeOf((*MocktaskQueue)(nil).Next), arg0)
+}
+
 // Mockticker is a mock of ticker interface.
 type Mockticker struct {
 	ctrl     *gomock.Controller
