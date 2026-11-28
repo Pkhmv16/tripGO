@@ -21,6 +21,41 @@ func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m)
 }
 
+func TestScannerContinuesAfterPanic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		repo := NewMockstaleTripRepository(ctrl)
+		queue := NewMockqueue(ctrl)
+		ticker := NewMockticker(ctrl)
+		ticks := make(chan time.Time)
+		ticker.EXPECT().Ticks().Return((<-chan time.Time)(ticks))
+		ticker.EXPECT().Stop()
+		candidate := trip.PositionCandidate{TripID: "after-scan-panic"}
+		gomock.InOrder(
+			repo.EXPECT().ListStaleTrips(gomock.Any(), time.Minute, 100, nil).
+				DoAndReturn(func(context.Context, time.Duration, int, *trip.PositionCursor) ([]trip.PositionCandidate, error) {
+					panic("repository panic")
+				}),
+			repo.EXPECT().ListStaleTrips(gomock.Any(), time.Minute, 100, nil).
+				Return([]trip.PositionCandidate{candidate}, nil),
+			queue.EXPECT().TryEnqueue(gomock.Any(), candidate).Return(positions.Queued),
+		)
+		scanner := positions.NewScanner(repo, queue, time.Minute, 100, slog.New(slog.DiscardHandler),
+			tracenoop.NewTracerProvider().Tracer("test"), metricnoop.Int64Counter{}, metricnoop.Int64Counter{}, metricnoop.Int64Histogram{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			scanner.Run(t.Context(), ticker)
+		}()
+		for range 2 {
+			ticks <- time.Now()
+			synctest.Wait()
+		}
+		close(ticks)
+		<-done
+	})
+}
+
 func TestScannerDeduplicatesTripsAcrossTicks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctrl := gomock.NewController(t)

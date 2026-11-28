@@ -2,7 +2,9 @@ package positions
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -66,17 +68,24 @@ func (p *Pool) process(ctx context.Context, task *Task) {
 	defer cancel()
 
 	started := time.Now()
-	err := p.push.RequestPosition(requestCtx, task.candidate)
-	elapsed := time.Since(started)
-
-	result := "success"
-	if err != nil {
-		result = "error"
-		span.RecordError(err)
-		span.SetStatus(codes.Error, "position request failed")
-		p.logger.WarnContext(ctx, "position request failed", "trip_id", task.candidate.TripID, "error", err)
-	}
-	attrs := metric.WithAttributes(attribute.String("result", result))
-	p.requests.Add(ctx, 1, attrs)
-	p.duration.Record(ctx, elapsed.Seconds(), attrs)
+	var err error
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("position worker panic: %v", recovered)
+			p.logger.ErrorContext(ctx, "position worker panic", "trip_id", task.candidate.TripID,
+				"error", err, "stack", string(debug.Stack()))
+		} else if err != nil {
+			p.logger.WarnContext(ctx, "position request failed", "trip_id", task.candidate.TripID, "error", err)
+		}
+		result := "success"
+		if err != nil {
+			result = "error"
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "position request failed")
+		}
+		attrs := metric.WithAttributes(attribute.String("result", result))
+		p.requests.Add(ctx, 1, attrs)
+		p.duration.Record(ctx, time.Since(started).Seconds(), attrs)
+	}()
+	err = p.push.RequestPosition(requestCtx, task.candidate)
 }

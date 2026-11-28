@@ -2,7 +2,9 @@ package positions
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -54,7 +56,15 @@ func (s *Scanner) scanOnce(ctx context.Context) {
 	defer span.End()
 
 	var rowsRead int64
-	defer func() { s.rowsRead.Record(ctx, rowsRead) }()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err := fmt.Errorf("position scanner panic: %v", recovered)
+			s.logger.ErrorContext(ctx, "position scanner panic", "error", err, "stack", string(debug.Stack()))
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "position scanner panic")
+		}
+		s.rowsRead.Record(ctx, rowsRead)
+	}()
 	var after *trip.PositionCursor
 	for ctx.Err() == nil {
 		candidates, err := s.trips.ListStaleTrips(ctx, s.staleAfter, s.batchSize, after)

@@ -126,6 +126,31 @@ func TestPoolStopsWhenContextIsCancelled(t *testing.T) {
 	})
 }
 
+func TestPoolContinuesAfterPushPanic(t *testing.T) {
+	panicking := trip.PositionCandidate{TripID: "panicking"}
+	next := trip.PositionCandidate{TripID: "after-panic"}
+	queue := enqueueCandidates(t, panicking, next)
+	queue.Close()
+	push := NewMockpushGateway(gomock.NewController(t))
+	var requestCtx context.Context
+	gomock.InOrder(
+		push.EXPECT().RequestPosition(gomock.Any(), panicking).
+			DoAndReturn(func(ctx context.Context, _ trip.PositionCandidate) error {
+				requestCtx = ctx
+				panic("push panic")
+			}),
+		push.EXPECT().RequestPosition(gomock.Any(), next).Return(nil),
+	)
+	pool := newTestPool(queue, push, 1)
+	pool.Run(t.Context())
+	if got := pool.Active(); got != 0 {
+		t.Fatalf("active workers = %d, want 0", got)
+	}
+	if !errors.Is(requestCtx.Err(), context.Canceled) {
+		t.Fatalf("request context error = %v, want cancelled", requestCtx.Err())
+	}
+}
+
 func enqueueCandidates(t *testing.T, candidates ...trip.PositionCandidate) *positions.Queue {
 	t.Helper()
 	queue := positions.NewQueue(len(candidates))
