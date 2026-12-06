@@ -1,9 +1,9 @@
 package model
 
 import (
-	"github.com/Pkhmv16/tripGO/internal/domain/trip"
-
 	"github.com/google/uuid"
+
+	"github.com/Pkhmv16/tripGO/internal/domain/trip"
 )
 
 type CreateTripParams struct {

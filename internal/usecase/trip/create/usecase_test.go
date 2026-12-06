@@ -24,6 +24,8 @@ import (
 
 type transactionContextKey struct{}
 
+const testTripID = "trip-id"
+
 const testKey = "7f1c2a54-6d0e-4a3b-9f21-0c8e5b3a77d1"
 
 func createParams() model.CreateTripParams {
@@ -77,7 +79,7 @@ func (f *fixture) saveHistory(result error) *gomock.Call {
 }
 
 func (f *fixture) saveKey(result error) *gomock.Call {
-	return f.keys.EXPECT().Save(f.txCtx, testKey, gomock.Any(), domaintrip.TripId("trip-id")).DoAndReturn(func(_ context.Context, _ string, hash []byte, _ domaintrip.TripId) error {
+	return f.keys.EXPECT().Save(f.txCtx, testKey, gomock.Any(), domaintrip.TripId(testTripID)).DoAndReturn(func(_ context.Context, _ string, hash []byte, _ domaintrip.TripId) error {
 		if len(hash) != 32 {
 			f.t.Errorf("request hash length = %d", len(hash))
 		}
@@ -86,7 +88,7 @@ func (f *fixture) saveKey(result error) *gomock.Call {
 }
 
 func (f *fixture) logSuccess() {
-	f.log.EXPECT().InfoContext(gomock.Any(), "trip created", "trip_id", "trip-id").Do(func(context.Context, string, ...any) {
+	f.log.EXPECT().InfoContext(gomock.Any(), "trip created", "trip_id", testTripID).Do(func(context.Context, string, ...any) {
 		if !f.txCompleted {
 			f.t.Error("success was logged before transaction completed")
 		}
@@ -110,28 +112,28 @@ func TestUsecaseCreateTrip(t *testing.T) {
 	}{
 		{name: "success without key", params: withoutKey, setup: func(f *fixture) {
 			f.transaction(nil, nil)
-			gomock.InOrder(f.ids.EXPECT().Generate().Return("trip-id"), f.insertTrip(nil), f.saveHistory(nil))
+			gomock.InOrder(f.ids.EXPECT().Generate().Return(testTripID), f.insertTrip(nil), f.saveHistory(nil))
 			f.logSuccess()
 		}},
 		{name: "success with key", params: withKey, setup: func(f *fixture) {
 			f.transaction(nil, nil)
 			gomock.InOrder(f.keys.EXPECT().FindForCreate(f.txCtx, testKey).Return(nil, nil),
-				f.ids.EXPECT().Generate().Return("trip-id"), f.insertTrip(nil), f.saveHistory(nil), f.saveKey(nil))
+				f.ids.EXPECT().Generate().Return(testTripID), f.insertTrip(nil), f.saveHistory(nil), f.saveKey(nil))
 			f.logSuccess()
 		}},
 		{name: "driver busy", params: withoutKey, wantErr: domaintrip.ErrDriverBusy, setup: func(f *fixture) {
 			f.transaction(domaintrip.ErrDriverBusy, domaintrip.ErrDriverBusy)
-			gomock.InOrder(f.ids.EXPECT().Generate().Return("trip-id"), f.insertTrip(domaintrip.ErrDriverBusy))
+			gomock.InOrder(f.ids.EXPECT().Generate().Return(testTripID), f.insertTrip(domaintrip.ErrDriverBusy))
 		}},
 		{name: "create error", params: withoutKey, wantErr: dependencyErr, setup: func(f *fixture) {
 			f.transaction(dependencyErr, dependencyErr)
-			gomock.InOrder(f.ids.EXPECT().Generate().Return("trip-id"), f.insertTrip(dependencyErr))
+			gomock.InOrder(f.ids.EXPECT().Generate().Return(testTripID), f.insertTrip(dependencyErr))
 			f.logFailure(dependencyErr)
 		}},
 		{name: "history error", params: withKey, wantErr: dependencyErr, setup: func(f *fixture) {
 			f.transaction(dependencyErr, dependencyErr)
 			gomock.InOrder(f.keys.EXPECT().FindForCreate(f.txCtx, testKey).Return(nil, nil),
-				f.ids.EXPECT().Generate().Return("trip-id"), f.insertTrip(nil), f.saveHistory(dependencyErr))
+				f.ids.EXPECT().Generate().Return(testTripID), f.insertTrip(nil), f.saveHistory(dependencyErr))
 			f.logFailure(dependencyErr)
 		}},
 		{name: "key lookup error", params: withKey, wantErr: dependencyErr, setup: func(f *fixture) {
@@ -142,7 +144,7 @@ func TestUsecaseCreateTrip(t *testing.T) {
 		{name: "key save error", params: withKey, wantErr: dependencyErr, setup: func(f *fixture) {
 			f.transaction(dependencyErr, dependencyErr)
 			gomock.InOrder(f.keys.EXPECT().FindForCreate(f.txCtx, testKey).Return(nil, nil),
-				f.ids.EXPECT().Generate().Return("trip-id"), f.insertTrip(nil), f.saveHistory(nil), f.saveKey(dependencyErr))
+				f.ids.EXPECT().Generate().Return(testTripID), f.insertTrip(nil), f.saveHistory(nil), f.saveKey(dependencyErr))
 			f.logFailure(dependencyErr)
 		}},
 		{name: "transaction begin error", params: withKey, wantErr: dependencyErr, setup: func(f *fixture) {
@@ -152,7 +154,7 @@ func TestUsecaseCreateTrip(t *testing.T) {
 		{name: "transaction commit error", params: withKey, wantErr: dependencyErr, setup: func(f *fixture) {
 			f.transaction(nil, dependencyErr)
 			gomock.InOrder(f.keys.EXPECT().FindForCreate(f.txCtx, testKey).Return(nil, nil),
-				f.ids.EXPECT().Generate().Return("trip-id"), f.insertTrip(nil), f.saveHistory(nil), f.saveKey(nil))
+				f.ids.EXPECT().Generate().Return(testTripID), f.insertTrip(nil), f.saveHistory(nil), f.saveKey(nil))
 			f.logFailure(dependencyErr)
 		}},
 	}
@@ -168,7 +170,7 @@ func TestUsecaseCreateTrip(t *testing.T) {
 				log: NewMocklogger(ctrl), txCtx: context.WithValue(ctx, transactionContextKey{}, "transaction"), params: tt.params,
 			}
 			tt.setup(f)
-			uc := create.New(f.repo, f.history, f.keys, f.tx, f.ids, f.log, tracer, metricnoop.Int64Counter{})
+			uc := create.New(f.repo, f.history, f.keys, NewMockprocessedCommandRepository(ctrl), f.tx, f.ids, f.log, tracer, metricnoop.Int64Counter{})
 			before := time.Now()
 			got, created, err := uc.CreateTrip(ctx, tt.params)
 			assertUsecaseSpan(t, recorder, parent, tt.wantErr)
@@ -185,7 +187,7 @@ func TestUsecaseCreateTrip(t *testing.T) {
 			if got == nil || !created {
 				t.Fatalf("success returned trip=%+v created=%v", got, created)
 			}
-			if got.Id != "trip-id" || got.StartedAt.Before(before) || got.StartedAt.After(after) {
+			if got.Id != testTripID || got.StartedAt.Before(before) || got.StartedAt.After(after) {
 				t.Errorf("unexpected result: %+v", got)
 			}
 		})
@@ -232,19 +234,19 @@ func TestUsecaseCreateTripIdempotency(t *testing.T) {
 			tx := NewMocktxManager(ctrl)
 			ids := NewMockidGenerator(ctrl)
 			log := NewMocklogger(ctrl)
-			uc := create.New(repo, history, keys, tx, ids, log, noop.NewTracerProvider().Tracer("test"), metricnoop.Int64Counter{})
+			uc := create.New(repo, history, keys, NewMockprocessedCommandRepository(ctrl), tx, ids, log, noop.NewTracerProvider().Tracer("test"), metricnoop.Int64Counter{})
 			ctx := context.Background()
 			txCtx := context.WithValue(ctx, transactionContextKey{}, "transaction")
 			p := initial
-			log.EXPECT().InfoContext(gomock.Any(), "trip created", "trip_id", "trip-id")
+			log.EXPECT().InfoContext(gomock.Any(), "trip created", "trip_id", testTripID)
 			tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, fn func(context.Context) error) error { return fn(txCtx) }).Times(2)
 			var savedHash []byte
 			gomock.InOrder(
 				keys.EXPECT().FindForCreate(txCtx, *p.IdempotencyKey).Return(nil, nil),
-				ids.EXPECT().Generate().Return("trip-id"),
+				ids.EXPECT().Generate().Return(testTripID),
 				repo.EXPECT().Create(txCtx, gomock.Any()).Return(nil),
 				history.EXPECT().Save(txCtx, gomock.Any()).Return(nil),
-				keys.EXPECT().Save(txCtx, *p.IdempotencyKey, gomock.Any(), domaintrip.TripId("trip-id")).DoAndReturn(func(_ context.Context, _ string, hash []byte, _ domaintrip.TripId) error {
+				keys.EXPECT().Save(txCtx, *p.IdempotencyKey, gomock.Any(), domaintrip.TripId(testTripID)).DoAndReturn(func(_ context.Context, _ string, hash []byte, _ domaintrip.TripId) error {
 					savedHash = bytes.Clone(hash)
 					return nil
 				}),
@@ -285,7 +287,7 @@ func assertCreatedTrip(t *testing.T, got *domaintrip.Trip, p model.CreateTripPar
 		t.Fatal("Create received a nil trip")
 	}
 	expected := &domaintrip.Trip{
-		Id: "trip-id", UserId: p.UserId, DriverId: p.DriverId,
+		Id: testTripID, UserId: p.UserId, DriverId: p.DriverId,
 		StartLatitude: p.StartLatitude, StartLongitude: p.StartLongitude,
 		EndLatitude: p.EndLatitude, EndLongitude: p.EndLongitude, Price: p.Price,
 		Status: domaintrip.StatusActive, StartedAt: got.StartedAt, CreatedAt: got.StartedAt, UpdatedAt: got.StartedAt,

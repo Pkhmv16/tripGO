@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	trip "github.com/Pkhmv16/tripGO/internal/domain/trip"
+	model "github.com/Pkhmv16/tripGO/internal/model"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -144,6 +145,82 @@ func (m *MocktxManager) Do(arg0 context.Context, arg1 func(context.Context) erro
 func (mr *MocktxManagerMockRecorder) Do(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Do", reflect.TypeOf((*MocktxManager)(nil).Do), arg0, arg1)
+}
+
+// MockeventPublisher is a mock of eventPublisher interface.
+type MockeventPublisher struct {
+	ctrl     *gomock.Controller
+	recorder *MockeventPublisherMockRecorder
+	isgomock struct{}
+}
+
+// MockeventPublisherMockRecorder is the mock recorder for MockeventPublisher.
+type MockeventPublisherMockRecorder struct {
+	mock *MockeventPublisher
+}
+
+// NewMockeventPublisher creates a new mock instance.
+func NewMockeventPublisher(ctrl *gomock.Controller) *MockeventPublisher {
+	mock := &MockeventPublisher{ctrl: ctrl}
+	mock.recorder = &MockeventPublisherMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockeventPublisher) EXPECT() *MockeventPublisherMockRecorder {
+	return m.recorder
+}
+
+// PublishTripCompleted mocks base method.
+func (m *MockeventPublisher) PublishTripCompleted(arg0 context.Context, arg1 model.TripCompletedEvent) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PublishTripCompleted", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// PublishTripCompleted indicates an expected call of PublishTripCompleted.
+func (mr *MockeventPublisherMockRecorder) PublishTripCompleted(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishTripCompleted", reflect.TypeOf((*MockeventPublisher)(nil).PublishTripCompleted), arg0, arg1)
+}
+
+// MockidGenerator is a mock of idGenerator interface.
+type MockidGenerator struct {
+	ctrl     *gomock.Controller
+	recorder *MockidGeneratorMockRecorder
+	isgomock struct{}
+}
+
+// MockidGeneratorMockRecorder is the mock recorder for MockidGenerator.
+type MockidGeneratorMockRecorder struct {
+	mock *MockidGenerator
+}
+
+// NewMockidGenerator creates a new mock instance.
+func NewMockidGenerator(ctrl *gomock.Controller) *MockidGenerator {
+	mock := &MockidGenerator{ctrl: ctrl}
+	mock.recorder = &MockidGeneratorMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockidGenerator) EXPECT() *MockidGeneratorMockRecorder {
+	return m.recorder
+}
+
+// Generate mocks base method.
+func (m *MockidGenerator) Generate() string {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Generate")
+	ret0, _ := ret[0].(string)
+	return ret0
+}
+
+// Generate indicates an expected call of Generate.
+func (mr *MockidGeneratorMockRecorder) Generate() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Generate", reflect.TypeOf((*MockidGenerator)(nil).Generate))
 }
 
 // Mocklogger is a mock of logger interface.

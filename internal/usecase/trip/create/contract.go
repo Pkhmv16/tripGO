@@ -18,6 +18,10 @@ type idempotencyRepository interface {
 	FindForCreate(context.Context, string) (*domaintrip.IdempotencyRecord, error)
 	Save(context.Context, string, []byte, domaintrip.TripId) error
 }
+type processedCommandRepository interface {
+	FindForCreate(context.Context, string) (*domaintrip.TripId, error)
+	Save(context.Context, string, domaintrip.TripId) error
+}
 type txManager interface {
 	Do(context.Context, func(context.Context) error) error
 }

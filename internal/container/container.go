@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/twmb/franz-go/pkg/kgo"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"google.golang.org/grpc"
@@ -39,6 +40,7 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/infra/postgres/transaction"
 	"github.com/Pkhmv16/tripGO/internal/infra/telemetry"
 	"github.com/Pkhmv16/tripGO/internal/infra/uuid"
+	"github.com/Pkhmv16/tripGO/internal/repository/postgres/processedcommands"
 	triprepository "github.com/Pkhmv16/tripGO/internal/repository/postgres/trip"
 	tripidempotency "github.com/Pkhmv16/tripGO/internal/repository/postgres/tripidempotency"
 	"github.com/Pkhmv16/tripGO/internal/repository/postgres/tripposition"
@@ -59,6 +61,9 @@ type Container struct {
 	logger          *slog.Logger
 	tracing         *sdktrace.TracerProvider
 	metrics         *sdkmetric.MeterProvider
+	broker          *kgo.Client
+	commands        *commandConsumption
+	stopCommands    func(context.Context) error
 	positions       *positionPolling
 	shutdownTimeout time.Duration
 }
@@ -117,6 +122,17 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		pool.Close()
 		return nil, errors.Join(err, shutdownErr)
 	}
+	app := &Container{
+		pool: pool, logger: logger, tracing: tracing, metrics: metrics,
+		positions: polling, shutdownTimeout: cfg.ShutdownTimeout, grpcAddr: cfg.GRPCAddr,
+	}
+	publisher, err := app.initKafka(cfg)
+	if err != nil {
+		gatewayErr := polling.push.Close()
+		shutdownErr := errors.Join(metrics.Shutdown(ctx), tracing.Shutdown(ctx))
+		pool.Close()
+		return nil, errors.Join(err, gatewayErr, shutdownErr)
+	}
 
 	historyRepo := tripstatushistory.NewPgTripStatusChangeRepository(pool, cfg.DatabaseQueryTimeout)
 
@@ -126,9 +142,17 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	idempotencyRepo := tripidempotency.NewPgIdempotencyRepository(pool, cfg.DatabaseQueryTimeout, cfg.IdempotencyTTL)
 
 	tracer := tracing.Tracer("github.com/Pkhmv16/tripGO/internal/usecase/trip")
-	createUsecase := createusecase.New(tripRepo, historyRepo, idempotencyRepo, txManager, uuid.Generator{}, logger, tracer, tripMetrics.Created)
+	commandRepo := processedcommands.New(pool, cfg.DatabaseQueryTimeout)
+	createUsecase := createusecase.New(tripRepo, historyRepo, idempotencyRepo, commandRepo, txManager, uuid.Generator{}, logger, tracer, tripMetrics.Created)
+	if err := app.initCommands(cfg, createUsecase); err != nil {
+		gatewayErr := polling.push.Close()
+		app.broker.Close()
+		shutdownErr := errors.Join(metrics.Shutdown(ctx), tracing.Shutdown(ctx))
+		pool.Close()
+		return nil, errors.Join(err, gatewayErr, shutdownErr)
+	}
 	getUsecase := getusecase.New(tripRepo, logger, tracer)
-	finishUsecase := finishusecase.New(tripRepo, historyRepo, txManager, logger, tracer, tripMetrics.Completed)
+	finishUsecase := finishusecase.New(tripRepo, historyRepo, txManager, publisher, uuid.Generator{}, logger, tracer, tripMetrics.Completed)
 	positionRepo := tripposition.New(pool, cfg.DatabaseQueryTimeout)
 	savePositionUsecase := savepositionusecase.New(tripRepo, positionRepo, txManager, polling.queue, logger, tripMetrics.PositionsSaved)
 	listPositionsUsecase := listpositionsusecase.New(tripRepo, positionRepo, logger)
@@ -164,16 +188,15 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
-	app := &Container{
-		server: server, pool: pool, logger: logger, tracing: tracing, metrics: metrics,
-		positions: polling, shutdownTimeout: cfg.ShutdownTimeout, grpcAddr: cfg.GRPCAddr,
-	}
+	app.server = server
 	if err := app.initGRPC(&grpctrip.Server{
 		GetHandler: grpcget.New(getUsecase), CreateHandler: grpccreate.New(createUsecase),
 		FinishHandler: grpcfinish.New(finishUsecase), AddPositionHandler: grpcaddposition.New(savePositionUsecase),
 		ListPositionsHandler: grpclistpositions.New(listPositionsUsecase),
 	}); err != nil {
 		gatewayErr := polling.push.Close()
+		app.broker.Close()
+		app.commands.client.Close()
 		shutdownErr := errors.Join(metrics.Shutdown(ctx), tracing.Shutdown(ctx))
 		pool.Close()
 		return nil, errors.Join(err, gatewayErr, shutdownErr)
@@ -192,6 +215,7 @@ func (c *Container) Run(ctx context.Context) error {
 		return errors.Join(fmt.Errorf("listen gRPC: %w", err), closeErr, c.shutdown(ctx, nil))
 	}
 	stopPolling := c.positions.start(context.WithoutCancel(ctx))
+	c.stopCommands = c.commands.start(context.WithoutCancel(ctx), c.logger)
 	c.logger.Info("service started", "address", listener.Addr().String(), "grpc_address", grpcListener.Addr().String())
 	serverDone := make(chan error, 2)
 	go func() {
@@ -233,11 +257,20 @@ func (c *Container) shutdown(parent context.Context, stopPolling func(context.Co
 	defer cancel()
 
 	c.logger.InfoContext(ctx, "service stopping")
+	commandsDone := make(chan error, 1)
+	if c.stopCommands != nil {
+		go func() { commandsDone <- c.stopCommands(ctx) }()
+	} else {
+		commandsDone <- nil
+	}
 	shutdownErr := c.shutdownTransports(ctx)
+	shutdownErr = errors.Join(shutdownErr, <-commandsDone)
 	if stopPolling != nil {
 		shutdownErr = errors.Join(shutdownErr, stopPolling(ctx))
 	}
 	shutdownErr = errors.Join(shutdownErr, c.positions.push.Close())
+	c.broker.Close()
+	c.commands.client.Close()
 	shutdownErr = errors.Join(shutdownErr, c.metrics.Shutdown(ctx))
 	poolClosed := make(chan struct{})
 	go func() {
