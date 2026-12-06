@@ -270,8 +270,8 @@ func (c *Container) shutdown(parent context.Context, stopPolling func(context.Co
 	}
 	shutdownErr = errors.Join(shutdownErr, c.positions.push.Close())
 	c.broker.Close()
-	c.commands.client.Close()
 	shutdownErr = errors.Join(shutdownErr, c.metrics.Shutdown(ctx))
+	c.commands.client.Close()
 	poolClosed := make(chan struct{})
 	go func() {
 		c.pool.Close()

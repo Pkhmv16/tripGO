@@ -10,6 +10,7 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/config"
 	"github.com/Pkhmv16/tripGO/internal/consumer/tripcommands"
 	"github.com/Pkhmv16/tripGO/internal/infra/kafka"
+	"github.com/Pkhmv16/tripGO/internal/infra/telemetry"
 	"github.com/Pkhmv16/tripGO/internal/usecase/trip/create"
 )
 
@@ -24,6 +25,11 @@ func (c *Container) initCommands(cfg config.Config, creator *create.Usecase) err
 		return fmt.Errorf("create command consumer: %w", err)
 	}
 	const scope = "github.com/Pkhmv16/tripGO/internal/consumer/tripcommands"
+	lagReader := kafka.NewConsumerLagReader(client, cfg.ConsumerGroup, cfg.TripCommandsTopic, cfg.ConsumerLagTimeout)
+	if err := telemetry.ObserveConsumerLag(c.metrics.Meter(scope), lagReader); err != nil {
+		client.Close()
+		return err
+	}
 	handler, err := tripcommands.New(creator, kafka.NewDeadLetterPublisher(client, cfg.TripCommandsDLQTopic), c.logger, c.tracing.Tracer(scope), c.metrics.Meter(scope))
 	if err != nil {
 		client.Close()

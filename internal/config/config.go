@@ -20,6 +20,7 @@ type Config struct {
 	ConsumerGroup          string
 	ConsumerWorkers        int
 	ConsumerPollErrorDelay time.Duration
+	ConsumerLagTimeout     time.Duration
 	BrokerPublishTimeout   time.Duration
 	PositionCheckInterval  time.Duration
 	PositionStaleAfter     time.Duration
@@ -207,6 +208,10 @@ func (cfg *Config) loadKafka() error {
 		return err
 	}
 	cfg.ConsumerPollErrorDelay, err = readPositiveDuration("CONSUMER_POLL_ERROR_DELAY", time.Second)
+	if err != nil {
+		return err
+	}
+	cfg.ConsumerLagTimeout, err = readPositiveDuration("CONSUMER_LAG_TIMEOUT", 2*time.Second)
 	if err != nil {
 		return err
 	}
