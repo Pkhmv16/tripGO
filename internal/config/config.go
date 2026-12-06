@@ -18,7 +18,7 @@ type Config struct {
 	PositionWorkers        int
 	PositionQueueSize      int
 	PositionBatchSize      int
-	PushHTTPURL            string
+	PushGRPCAddr           string
 	PushRequestTimeout     time.Duration
 	OTelEndpoint           string
 	OTelProtocol           string
@@ -30,6 +30,7 @@ type Config struct {
 	OTelMetricInterval     time.Duration
 	OTelMetricTimeout      time.Duration
 	HTTPAddr               string
+	GRPCAddr               string
 	HTTPReadTimeout        time.Duration
 	HTTPReadHeaderTimeout  time.Duration
 	HTTPWriteTimeout       time.Duration
@@ -146,6 +147,18 @@ func LoadConfig() (Config, error) {
 	if err := cfg.loadPositionPolling(); err != nil {
 		return Config{}, err
 	}
+	cfg.GRPCAddr = strings.TrimSpace(os.Getenv("GRPC_ADDR"))
+	if cfg.GRPCAddr == "" {
+		cfg.GRPCAddr = ":9091"
+	}
+	_, grpcPort, err := net.SplitHostPort(cfg.GRPCAddr)
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid GRPC_ADDR: %w", err)
+	}
+	grpcPortNumber, err := strconv.Atoi(grpcPort)
+	if err != nil || grpcPortNumber < 1 || grpcPortNumber > 65535 {
+		return Config{}, fmt.Errorf("GRPC_ADDR must contain a port between 1 and 65535")
+	}
 	return cfg, nil
 }
 
@@ -171,9 +184,9 @@ func (cfg *Config) loadPositionPolling() error {
 	if err != nil {
 		return err
 	}
-	cfg.PushHTTPURL = strings.TrimSpace(os.Getenv("PUSH_HTTP_URL"))
-	if cfg.PushHTTPURL == "" {
-		return fmt.Errorf("PUSH_HTTP_URL is required")
+	cfg.PushGRPCAddr = strings.TrimSpace(os.Getenv("PUSH_GRPC_ADDR"))
+	if cfg.PushGRPCAddr == "" {
+		return fmt.Errorf("PUSH_GRPC_ADDR is required")
 	}
 	cfg.PushRequestTimeout, err = readPositiveDuration("PUSH_REQUEST_TIMEOUT", time.Second)
 	return err

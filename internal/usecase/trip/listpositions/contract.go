@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"github.com/Pkhmv16/tripGO/internal/domain/trip"
+	"github.com/Pkhmv16/tripGO/internal/model"
 )
 
 type tripRepository interface {
@@ -12,7 +13,7 @@ type tripRepository interface {
 }
 
 type positionRepository interface {
-	ListByTrip(context.Context, trip.TripId) ([]trip.Position, error)
+	ListByTripFiltered(context.Context, trip.TripId, model.PositionFilter) ([]trip.Position, error)
 }
 
 type logger interface {

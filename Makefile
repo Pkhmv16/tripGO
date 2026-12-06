@@ -6,6 +6,9 @@ export GOOSE_DRIVER := postgres
 export GOOSE_DBSTRING := $(DATABASE_URL)
 export GOOSE_MIGRATION_DIR := migrations
 
+PROTOC ?= protoc
+GOEXE := $(shell go env GOEXE)
+
 .PHONY: run generate migrate migrate-down migrate-status test test-integration lint
 
 run:
@@ -21,6 +24,15 @@ generate:
 		-package api \
 		-o internal/generated/api.gen.go \
 		contracts/openapi/trip-service.openapi.yaml
+	go build -o bin/protoc-gen-go$(GOEXE) google.golang.org/protobuf/cmd/protoc-gen-go
+	go build -o bin/protoc-gen-go-grpc$(GOEXE) google.golang.org/grpc/cmd/protoc-gen-go-grpc
+	$(PROTOC) \
+		--plugin=protoc-gen-go=bin/protoc-gen-go$(GOEXE) \
+		--plugin=protoc-gen-go-grpc=bin/protoc-gen-go-grpc$(GOEXE) \
+		--go_out=internal/generated --go_opt=paths=source_relative \
+		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
+		-I contracts/proto \
+		contracts/proto/trip/v1/trip_service.proto contracts/proto/push/v1/push.proto
 
 migrate:
 	go tool goose up

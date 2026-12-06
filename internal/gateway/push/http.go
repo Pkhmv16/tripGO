@@ -18,7 +18,7 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/domain/trip"
 )
 
-type Gateway struct {
+type HTTPGateway struct {
 	endpoint  string
 	client    *http.Client
 	transport *http.Transport
@@ -43,7 +43,7 @@ type positionData struct {
 	TripID trip.TripId `json:"trip_id"`
 }
 
-func New(baseURL string, timeout time.Duration, provider trace.TracerProvider) (*Gateway, error) {
+func NewHTTP(baseURL string, timeout time.Duration, provider trace.TracerProvider) (*HTTPGateway, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") {
 		return nil, fmt.Errorf("PUSH_HTTP_URL must be an HTTP or HTTPS URL")
@@ -60,14 +60,14 @@ func New(baseURL string, timeout time.Duration, provider trace.TracerProvider) (
 			return http.ErrUseLastResponse
 		},
 	}
-	return &Gateway{
+	return &HTTPGateway{
 		endpoint:  base.JoinPath("/api/v1/push").String(),
 		client:    client,
 		transport: transport,
 	}, nil
 }
 
-func (g *Gateway) RequestPosition(ctx context.Context, candidate trip.PositionCandidate) error {
+func (g *HTTPGateway) RequestPosition(ctx context.Context, candidate trip.PositionCandidate) error {
 	payload, err := json.Marshal(positionRequest{
 		RequestID:   uuid.NewString(),
 		RecipientID: candidate.DriverID,
@@ -96,6 +96,6 @@ func (g *Gateway) RequestPosition(ctx context.Context, candidate trip.PositionCa
 	return nil
 }
 
-func (g *Gateway) CloseIdleConnections() {
+func (g *HTTPGateway) CloseIdleConnections() {
 	g.transport.CloseIdleConnections()
 }
