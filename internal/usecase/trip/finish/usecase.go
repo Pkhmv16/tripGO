@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	domaintrip "github.com/Pkhmv16/tripGO/internal/domain/trip"
+	"github.com/Pkhmv16/tripGO/internal/model"
 )
 
 type Usecase struct {
@@ -21,10 +22,12 @@ type Usecase struct {
 	tripRepo             tripRepository
 	tripStatusChangeRepo tripStatusChangeRepository
 	txManager            txManager
+	publisher            eventPublisher
+	ids                  idGenerator
 }
 
-func New(repo tripRepository, history tripStatusChangeRepository, tx txManager, log logger, tracer trace.Tracer, completedCounter metric.Int64Counter) *Usecase {
-	return &Usecase{tripRepo: repo, tripStatusChangeRepo: history, txManager: tx, logger: log, tracer: tracer, completedCounter: completedCounter}
+func New(repo tripRepository, history tripStatusChangeRepository, tx txManager, publisher eventPublisher, ids idGenerator, log logger, tracer trace.Tracer, completedCounter metric.Int64Counter) *Usecase {
+	return &Usecase{tripRepo: repo, tripStatusChangeRepo: history, txManager: tx, publisher: publisher, ids: ids, logger: log, tracer: tracer, completedCounter: completedCounter}
 }
 
 func (uc *Usecase) FinishTrip(ctx context.Context, tripId string) (result *domaintrip.Trip, err error) {
@@ -75,5 +78,13 @@ func (uc *Usecase) FinishTrip(ctx context.Context, tripId string) (result *domai
 	}
 	uc.completedCounter.Add(ctx, 1)
 	uc.logger.InfoContext(ctx, "trip completed", "trip_id", tripId)
+	event := model.TripCompletedEvent{
+		EventID: uc.ids.Generate(), EventType: model.TripCompletedEventType,
+		TripID: finalTrip.Id, UserID: finalTrip.UserId, DriverID: finalTrip.DriverId, Price: finalTrip.Price,
+		StartedAt: finalTrip.StartedAt.UTC(), FinishedAt: finalTrip.FinishedAt.UTC(), OccurredAt: time.Now().UTC(),
+	}
+	if publishErr := uc.publisher.PublishTripCompleted(ctx, event); publishErr != nil {
+		uc.logger.ErrorContext(ctx, "trip completed event publish failed", "trip_id", tripId, "event_id", event.EventID, "error", publishErr)
+	}
 	return finalTrip, nil
 }

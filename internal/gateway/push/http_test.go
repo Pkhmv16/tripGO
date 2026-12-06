@@ -18,7 +18,7 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/gateway/push"
 )
 
-func TestRequestPositionSendsCommand(t *testing.T) {
+func TestHTTPRequestPositionSendsCommand(t *testing.T) {
 	candidate := trip.PositionCandidate{
 		TripID:   "1f0a9c62-4a1c-4f2e-9d33-2a4bb0f0b111",
 		DriverID: "8860b315-ec86-42eb-a17c-7c163d721ff5",
@@ -53,13 +53,13 @@ func TestRequestPositionSendsCommand(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	gateway := newGateway(t, server.URL, time.Second)
+	gateway := newHTTPGateway(t, server.URL, time.Second)
 	if err := gateway.RequestPosition(t.Context(), candidate); err != nil {
 		t.Fatalf("RequestPosition: %v", err)
 	}
 }
 
-func TestRequestPositionReturnsHTTPStatusAfterOneAttempt(t *testing.T) {
+func TestHTTPRequestPositionReturnsHTTPStatusAfterOneAttempt(t *testing.T) {
 	tests := []struct {
 		name   string
 		status int
@@ -80,7 +80,7 @@ func TestRequestPositionReturnsHTTPStatusAfterOneAttempt(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			gateway := newGateway(t, server.URL, time.Second)
+			gateway := newHTTPGateway(t, server.URL, time.Second)
 			err := gateway.RequestPosition(t.Context(), trip.PositionCandidate{})
 			var statusErr *push.StatusError
 			if !errors.As(err, &statusErr) || statusErr.StatusCode != tt.status {
@@ -93,7 +93,7 @@ func TestRequestPositionReturnsHTTPStatusAfterOneAttempt(t *testing.T) {
 	}
 }
 
-func TestRequestPositionUsesClientTimeout(t *testing.T) {
+func TestHTTPRequestPositionUsesClientTimeout(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		<-release
@@ -101,16 +101,16 @@ func TestRequestPositionUsesClientTimeout(t *testing.T) {
 	t.Cleanup(server.Close)
 	t.Cleanup(func() { close(release) })
 
-	gateway := newGateway(t, server.URL, 50*time.Millisecond)
+	gateway := newHTTPGateway(t, server.URL, 50*time.Millisecond)
 	err := gateway.RequestPosition(t.Context(), trip.PositionCandidate{})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v, want deadline exceeded", err)
 	}
 }
 
-func newGateway(t *testing.T, baseURL string, timeout time.Duration) *push.Gateway {
+func newHTTPGateway(t *testing.T, baseURL string, timeout time.Duration) *push.HTTPGateway {
 	t.Helper()
-	gateway, err := push.New(baseURL, timeout, tracenoop.NewTracerProvider())
+	gateway, err := push.NewHTTP(baseURL, timeout, tracenoop.NewTracerProvider())
 	if err != nil {
 		t.Fatalf("create push gateway: %v", err)
 	}

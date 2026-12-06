@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	trip "github.com/Pkhmv16/tripGO/internal/domain/trip"
+	model "github.com/Pkhmv16/tripGO/internal/model"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -80,19 +81,19 @@ func (m *MockpositionRepository) EXPECT() *MockpositionRepositoryMockRecorder {
 	return m.recorder
 }
 
-// ListByTrip mocks base method.
-func (m *MockpositionRepository) ListByTrip(arg0 context.Context, arg1 trip.TripId) ([]trip.Position, error) {
+// ListByTripFiltered mocks base method.
+func (m *MockpositionRepository) ListByTripFiltered(arg0 context.Context, arg1 trip.TripId, arg2 model.PositionFilter) ([]trip.Position, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListByTrip", arg0, arg1)
+	ret := m.ctrl.Call(m, "ListByTripFiltered", arg0, arg1, arg2)
 	ret0, _ := ret[0].([]trip.Position)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// ListByTrip indicates an expected call of ListByTrip.
-func (mr *MockpositionRepositoryMockRecorder) ListByTrip(arg0, arg1 any) *gomock.Call {
+// ListByTripFiltered indicates an expected call of ListByTripFiltered.
+func (mr *MockpositionRepositoryMockRecorder) ListByTripFiltered(arg0, arg1, arg2 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByTrip", reflect.TypeOf((*MockpositionRepository)(nil).ListByTrip), arg0, arg1)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByTripFiltered", reflect.TypeOf((*MockpositionRepository)(nil).ListByTripFiltered), arg0, arg1, arg2)
 }
 
 // Mocklogger is a mock of logger interface.

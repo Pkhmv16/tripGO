@@ -161,6 +161,59 @@ func (mr *MockidempotencyRepositoryMockRecorder) Save(arg0, arg1, arg2, arg3 any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Save", reflect.TypeOf((*MockidempotencyRepository)(nil).Save), arg0, arg1, arg2, arg3)
 }
 
+// MockprocessedCommandRepository is a mock of processedCommandRepository interface.
+type MockprocessedCommandRepository struct {
+	ctrl     *gomock.Controller
+	recorder *MockprocessedCommandRepositoryMockRecorder
+	isgomock struct{}
+}
+
+// MockprocessedCommandRepositoryMockRecorder is the mock recorder for MockprocessedCommandRepository.
+type MockprocessedCommandRepositoryMockRecorder struct {
+	mock *MockprocessedCommandRepository
+}
+
+// NewMockprocessedCommandRepository creates a new mock instance.
+func NewMockprocessedCommandRepository(ctrl *gomock.Controller) *MockprocessedCommandRepository {
+	mock := &MockprocessedCommandRepository{ctrl: ctrl}
+	mock.recorder = &MockprocessedCommandRepositoryMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockprocessedCommandRepository) EXPECT() *MockprocessedCommandRepositoryMockRecorder {
+	return m.recorder
+}
+
+// FindForCreate mocks base method.
+func (m *MockprocessedCommandRepository) FindForCreate(arg0 context.Context, arg1 string) (*trip.TripId, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindForCreate", arg0, arg1)
+	ret0, _ := ret[0].(*trip.TripId)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindForCreate indicates an expected call of FindForCreate.
+func (mr *MockprocessedCommandRepositoryMockRecorder) FindForCreate(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindForCreate", reflect.TypeOf((*MockprocessedCommandRepository)(nil).FindForCreate), arg0, arg1)
+}
+
+// Save mocks base method.
+func (m *MockprocessedCommandRepository) Save(arg0 context.Context, arg1 string, arg2 trip.TripId) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Save", arg0, arg1, arg2)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Save indicates an expected call of Save.
+func (mr *MockprocessedCommandRepositoryMockRecorder) Save(arg0, arg1, arg2 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Save", reflect.TypeOf((*MockprocessedCommandRepository)(nil).Save), arg0, arg1, arg2)
+}
+
 // MocktxManager is a mock of txManager interface.
 type MocktxManager struct {
 	ctrl     *gomock.Controller

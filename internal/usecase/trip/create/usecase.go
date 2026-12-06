@@ -25,12 +25,13 @@ type Usecase struct {
 	tripRepo             tripRepository
 	tripStatusChangeRepo tripStatusChangeRepository
 	idempotencyRepo      idempotencyRepository
+	commands             processedCommandRepository
 	txManager            txManager
 	idGenerator          idGenerator
 }
 
-func New(repo tripRepository, history tripStatusChangeRepository, keys idempotencyRepository, tx txManager, ids idGenerator, log logger, tracer trace.Tracer, createdCounter metric.Int64Counter) *Usecase {
-	return &Usecase{tripRepo: repo, tripStatusChangeRepo: history, idempotencyRepo: keys, txManager: tx, idGenerator: ids, logger: log, tracer: tracer, createdCounter: createdCounter}
+func New(repo tripRepository, history tripStatusChangeRepository, keys idempotencyRepository, commands processedCommandRepository, tx txManager, ids idGenerator, log logger, tracer trace.Tracer, createdCounter metric.Int64Counter) *Usecase {
+	return &Usecase{tripRepo: repo, tripStatusChangeRepo: history, idempotencyRepo: keys, commands: commands, txManager: tx, idGenerator: ids, logger: log, tracer: tracer, createdCounter: createdCounter}
 }
 
 func (uc *Usecase) CreateTrip(ctx context.Context, p model.CreateTripParams) (result *domaintrip.Trip, created bool, err error) {
@@ -76,46 +77,10 @@ func (uc *Usecase) CreateTrip(ctx context.Context, p model.CreateTripParams) (re
 			}
 		}
 
-		now := time.Now()
-		tripId := domaintrip.TripId(uc.idGenerator.Generate())
-
-		trip := domaintrip.NewTrip(
-			tripId,
-			p.UserId,
-			p.DriverId,
-			p.StartLatitude,
-			p.StartLongitude,
-			p.EndLatitude,
-			p.EndLongitude,
-			p.Price,
-			now,
-		)
-
-		if err := uc.tripRepo.Create(ctx, trip); err != nil {
-			return err
-		}
-
-		tripStatusChange := domaintrip.NewTripStatusChange(
-			tripId,
-			nil,
-			"active",
-			new("Trip initialized by usecase"),
-			now,
-		)
-
-		if err := uc.tripStatusChangeRepo.Save(ctx, tripStatusChange); err != nil {
-			return err
-		}
-
-		if p.IdempotencyKey != nil {
-			if err := uc.idempotencyRepo.Save(ctx, *p.IdempotencyKey, requestHash, tripId); err != nil {
-				return err
-			}
-		}
-
-		result = trip
-		created = true
-		return nil
+		var err error
+		result, err = uc.insertTrip(ctx, p, requestHash)
+		created = err == nil
+		return err
 	})
 	if err != nil {
 		if !errors.Is(err, domaintrip.ErrDriverBusy) && !errors.Is(err, domaintrip.ErrIdempotencyConflict) && !errors.Is(err, domaintrip.ErrTripNotFound) {
@@ -124,8 +89,7 @@ func (uc *Usecase) CreateTrip(ctx context.Context, p model.CreateTripParams) (re
 		return nil, false, err
 	}
 	if created {
-		uc.createdCounter.Add(ctx, 1)
-		uc.logger.InfoContext(ctx, "trip created", "trip_id", string(result.Id))
+		uc.recordCreated(ctx, result)
 	}
 	return result, created, nil
 }
@@ -149,4 +113,50 @@ func createTripHash(p model.CreateTripParams) ([]byte, error) {
 
 	sum := sha256.Sum256(data)
 	return sum[:], nil
+}
+
+func (uc *Usecase) insertTrip(ctx context.Context, p model.CreateTripParams, requestHash []byte) (*domaintrip.Trip, error) {
+	now := time.Now()
+	tripId := domaintrip.TripId(uc.idGenerator.Generate())
+
+	trip := domaintrip.NewTrip(
+		tripId,
+		p.UserId,
+		p.DriverId,
+		p.StartLatitude,
+		p.StartLongitude,
+		p.EndLatitude,
+		p.EndLongitude,
+		p.Price,
+		now,
+	)
+
+	if err := uc.tripRepo.Create(ctx, trip); err != nil {
+		return nil, err
+	}
+
+	tripStatusChange := domaintrip.NewTripStatusChange(
+		tripId,
+		nil,
+		"active",
+		new("Trip initialized by usecase"),
+		now,
+	)
+
+	if err := uc.tripStatusChangeRepo.Save(ctx, tripStatusChange); err != nil {
+		return nil, err
+	}
+
+	if p.IdempotencyKey != nil {
+		if err := uc.idempotencyRepo.Save(ctx, *p.IdempotencyKey, requestHash, tripId); err != nil {
+			return nil, err
+		}
+	}
+
+	return trip, nil
+}
+
+func (uc *Usecase) recordCreated(ctx context.Context, current *domaintrip.Trip) {
+	uc.createdCounter.Add(ctx, 1)
+	uc.logger.InfoContext(ctx, "trip created", "trip_id", string(current.Id))
 }
