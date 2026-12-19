@@ -26,7 +26,7 @@ func (h *Handler) GetTrip(ctx context.Context, request *tripv1.GetTripRequest) (
 	}
 	current, err := h.usecase.GetTrip(ctx, request.GetTripId())
 	if err != nil {
-		return nil, domainerror.From(err)
+		return nil, domainerror.From(ctx, err)
 	}
 	return convert.Trip(current)
 }

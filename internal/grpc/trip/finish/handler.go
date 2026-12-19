@@ -18,11 +18,11 @@ func New(uc usecaseContract) *Handler {
 
 func (h *Handler) FinishTrip(ctx context.Context, request *tripv1.FinishTripRequest) (*tripv1.Trip, error) {
 	if err := convert.TripID(request.GetTripId()); err != nil {
-		return nil, domainerror.From(err)
+		return nil, domainerror.From(ctx, err)
 	}
 	current, err := h.usecase.FinishTrip(ctx, request.GetTripId())
 	if err != nil {
-		return nil, domainerror.From(err)
+		return nil, domainerror.From(ctx, err)
 	}
 	return convert.Trip(current)
 }

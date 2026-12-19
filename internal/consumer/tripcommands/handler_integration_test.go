@@ -100,7 +100,7 @@ func TestCommandFromKafkaToPostgres(t *testing.T) {
 	}
 	intake, stopIntake := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- kafka.NewConsumer(client, handler, 2, time.Second).Run(intake, ctx) }()
+	go func() { done <- kafka.NewConsumer(client, handler, logger, 2, time.Second).Run(intake, ctx) }()
 	defer func() {
 		stopIntake()
 		if err := <-done; err != nil {

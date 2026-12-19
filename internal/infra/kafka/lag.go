@@ -3,6 +3,8 @@ package kafka
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -14,10 +16,43 @@ type ConsumerLagReader struct {
 	group   string
 	topic   string
 	timeout time.Duration
+	latest  atomic.Pointer[int64]
 }
 
 func NewConsumerLagReader(client *kgo.Client, group, topic string, timeout time.Duration) *ConsumerLagReader {
 	return &ConsumerLagReader{admin: kadm.NewClient(client), group: group, topic: topic, timeout: timeout}
+}
+
+func (r *ConsumerLagReader) Latest() (int64, bool) {
+	value := r.latest.Load()
+	if value == nil {
+		return 0, false
+	}
+	return *value, true
+}
+
+func (r *ConsumerLagReader) Run(ctx context.Context, interval time.Duration, logger *slog.Logger) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for ctx.Err() == nil {
+		count, err := r.CountLag(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			r.latest.Store(nil)
+			logger.ErrorContext(ctx, "failed to fetch consumer lag", "error", err)
+		} else {
+			r.latest.Store(&count)
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func (r *ConsumerLagReader) CountLag(ctx context.Context) (int64, error) {

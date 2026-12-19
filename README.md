@@ -4,7 +4,7 @@
 
 ## Подготовка окружения
 
-Команды выполняются из корня репозитория в Linux или WSL. Нужны Go версии из `go.mod`, GNU Make, Docker, `tripgoctl` и `golangci-lint` v2. Для тестов с `-race` нужен C-компилятор, например GCC. Для `make generate` нужен установленный `protoc`, для ручной проверки gRPC - `grpcurl`.
+Команды выполняются из корня репозитория в Linux или WSL. Нужны Go версии из `go.mod`, GNU Make, Docker, `tripgoctl` и `golangci-lint` v2. Для тестов с `-race` нужен C-компилятор, например GCC. Для ручной проверки gRPC нужен `grpcurl`.
 
 Поднимите окружение:
 
@@ -122,7 +122,7 @@ grpcurl -plaintext -d '{"trip_id":"<trip_id>"}' localhost:9091 tripgo.trip.v1.Tr
 | Повторный `command_id` | Вернуть существующую поездку, подтвердить offset | `duplicate` |
 | Ошибка JSON, валидации, занятый водитель или ошибка БД | Отправить исходное сообщение в DLQ, затем подтвердить offset | `dlq` |
 
-Повторов бизнес-обработки нет. В DLQ сохраняются исходные тело и ключ, добавляются `dlq.reason`, `dlq.error`, `dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset`, `dlq.occurred_at`. Ошибка логируется с уровнем `Error`. Если публикация в DLQ или коммит offset возвращает ошибку, consumer останавливается с логом `Error`, offset не считается подтверждённым; для продолжения нужен перезапуск сервиса.
+Ошибки бизнес-обработки сразу направляются в DLQ. Там сохраняются исходные тело и ключ, добавляются `dlq.reason`, `dlq.error`, `dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset`, `dlq.occurred_at`. Ошибка логируется с уровнем `Error`. При ошибке публикации в DLQ или коммита offset consumer приостанавливает только проблемную партицию. Через `CONSUMER_POLL_ERROR_DELAY` он снова читает её с проблемного сообщения. Остальные партиции продолжают работу. Если публикация в DLQ прошла, но коммит не подтвердился, запись в DLQ может повториться.
 
 ### Где может потеряться событие
 
@@ -155,7 +155,7 @@ HTTP/gRPC-хендлеры и Kafka consumer вызывают usecase, кото�
 
 Сканер последовательно выбирает устаревшие активные поездки батчами и передаёт их ограниченной очереди с дедупликацией. Воркеры запрашивают координаты через gRPC `PushService.SendPush` с `kind=REQUEST_POSITION`, `recipient_id=driver_id` и `data.trip_id`.
 
-В `internal/gateway/push` сохранены обе реализации. В контейнере зависимостей подключена gRPC-версия, переключателя по env нет. Интерфейс гейтвея, код пула и его тесты при замене транспорта не менялись. Соединение создаётся один раз; таймаут вызова задаётся `PUSH_REQUEST_TIMEOUT`. Ошибки `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `RESOURCE_EXHAUSTED` сохраняют свой код в логах и метрике `rpc.client.duration`.
+Гейтвей `internal/gateway/push` создаёт одно gRPC-соединение по адресу `PUSH_GRPC_ADDR` и использует его для всех вызовов. Таймаут каждого вызова задаётся через `PUSH_REQUEST_TIMEOUT`. Ошибки `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `RESOURCE_EXHAUSTED` сохраняют свой код в логах и метрике `rpc.client.duration`.
 
 При shutdown HTTP и gRPC завершают запросы, consumer перестаёт брать новые сообщения и дорабатывает текущие, сканер останавливается, очередь и воркеры завершают работу. Общий бюджет задаёт `SHUTDOWN_TIMEOUT`. Для gRPC используется `GracefulStop` с принудительной остановкой по истечении бюджета; затем закрываются клиенты, телеметрия и пул БД.
 
@@ -167,7 +167,9 @@ make lint
 make test
 ```
 
-`make generate` обновляет OpenAPI и protobuf-код в `internal/generated`; результат хранится в Git. Для интеграционных тестов, включая Kafka → consumer → PostgreSQL, задайте адрес брокера из `tripgoctl connect`:
+`make generate` обновляет OpenAPI и protobuf-код в `internal/generated`. При первом запуске он скачивает `protoc` 36.2 со стандартными `.proto` в `bin/` и проверяет SHA-256 архива. Последующие запуски используют локальную копию. Результат генерации хранится в Git.
+
+Для интеграционных тестов, включая Kafka -> consumer -> PostgreSQL, задайте адрес брокера из `tripgoctl connect`:
 
 ```bash
 TEST_BROKER_BROKERS=localhost:24092 make test-integration

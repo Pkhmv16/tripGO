@@ -10,7 +10,7 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/domain/trip"
 )
 
-func From(err error) error {
+func From(ctx context.Context, err error) error {
 	var validationErr *trip.ValidationError
 	switch {
 	case err == nil:
@@ -23,9 +23,9 @@ func From(err error) error {
 		return status.Error(codes.FailedPrecondition, "trip already completed")
 	case errors.Is(err, trip.ErrDriverBusy):
 		return status.Error(codes.AlreadyExists, "driver already has an active trip")
-	case errors.Is(err, context.Canceled):
+	case errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled):
 		return status.Error(codes.Canceled, "request cancelled")
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "request deadline exceeded")
 	default:
 		return status.Error(codes.Internal, "internal server error")

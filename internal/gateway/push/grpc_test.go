@@ -88,7 +88,12 @@ func newGRPCGateway(t *testing.T, handler func(context.Context, *pushv1.SendPush
 	pushv1.RegisterPushServiceServer(server, &pushServer{send: handler})
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
-	t.Cleanup(func() { server.Stop(); <-done })
+	t.Cleanup(func() {
+		server.Stop()
+		if err := <-done; err != nil {
+			t.Errorf("serve gRPC: %v", err)
+		}
+	})
 	gateway, err := push.NewGRPC(listener.Addr().String(), timeout, nil)
 	if err != nil {
 		t.Fatal(err)

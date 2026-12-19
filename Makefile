@@ -6,7 +6,8 @@ export GOOSE_DRIVER := postgres
 export GOOSE_DBSTRING := $(DATABASE_URL)
 export GOOSE_MIGRATION_DIR := migrations
 
-PROTOC ?= protoc
+PROTOC_VERSION := 36.2
+PROTOC_DIR := bin/protoc-$(PROTOC_VERSION)
 GOEXE := $(shell go env GOEXE)
 
 .PHONY: run generate migrate migrate-down migrate-status test test-integration lint
@@ -15,9 +16,10 @@ run:
 	go run ./cmd/service
 
 lint:
-	golangci-lint run ./...
+	go tool golangci-lint run ./...
 
 generate:
+	go run ./tools/protoc $(PROTOC_VERSION)
 	go tool oapi-codegen \
 		-generate types,chi-server \
 		-include-operation-ids createTrip,getTrip,finishTrip,createTripPosition,listTripPositions,health,ready \
@@ -26,12 +28,13 @@ generate:
 		contracts/openapi/trip-service.openapi.yaml
 	go build -o bin/protoc-gen-go$(GOEXE) google.golang.org/protobuf/cmd/protoc-gen-go
 	go build -o bin/protoc-gen-go-grpc$(GOEXE) google.golang.org/grpc/cmd/protoc-gen-go-grpc
-	$(PROTOC) \
+	$(PROTOC_DIR)/bin/protoc$(GOEXE) \
 		--plugin=protoc-gen-go=bin/protoc-gen-go$(GOEXE) \
 		--plugin=protoc-gen-go-grpc=bin/protoc-gen-go-grpc$(GOEXE) \
 		--go_out=internal/generated --go_opt=paths=source_relative \
 		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
 		-I contracts/proto \
+		-I $(PROTOC_DIR)/include \
 		contracts/proto/trip/v1/trip_service.proto contracts/proto/push/v1/push.proto
 
 migrate:

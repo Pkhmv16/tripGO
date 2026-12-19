@@ -19,11 +19,11 @@ func New(uc usecaseContract) *Handler {
 func (h *Handler) AddPosition(ctx context.Context, request *tripv1.AddPositionRequest) (*tripv1.Position, error) {
 	position, err := fromProto(request)
 	if err != nil {
-		return nil, domainerror.From(err)
+		return nil, domainerror.From(ctx, err)
 	}
 	saved, err := h.usecase.SavePosition(ctx, position)
 	if err != nil {
-		return nil, domainerror.From(err)
+		return nil, domainerror.From(ctx, err)
 	}
 	return convert.Position(saved), nil
 }

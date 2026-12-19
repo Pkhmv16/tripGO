@@ -194,10 +194,10 @@ func TestUsecaseFinishTrip(t *testing.T) {
 			}
 			tt.setup(f)
 			uc := finish.New(f.repo, f.history, f.tx, f.publisher, f.ids, f.log, tracer, metricnoop.Int64Counter{})
-			before := time.Now()
+			before := time.Now().Truncate(time.Microsecond)
 			got, err := uc.FinishTrip(ctx, string(original.Id))
 			assertUsecaseSpan(t, recorder, parent, tt.wantErr)
-			after := time.Now()
+			after := time.Now().Truncate(time.Microsecond)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("FinishTrip() error = %v, want %v", err, tt.wantErr)
 			}
@@ -215,6 +215,9 @@ func TestUsecaseFinishTrip(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, f.updated) {
 				t.Errorf("result = %+v, saved trip = %+v", got, f.updated)
+			}
+			if !got.FinishedAt.Equal(got.FinishedAt.Truncate(time.Microsecond)) {
+				t.Errorf("finished_at = %v exceeds microsecond precision", got.FinishedAt)
 			}
 			if got.FinishedAt.Before(before) || got.FinishedAt.After(after) {
 				t.Errorf("finished_at = %v is outside the operation interval", got.FinishedAt)

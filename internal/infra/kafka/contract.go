@@ -18,5 +18,8 @@ type commandHandler interface {
 type consumerClient interface {
 	PollRecords(context.Context, int) kgo.Fetches
 	CommitRecords(context.Context, ...*kgo.Record) error
+	PauseFetchPartitions(map[string][]int32) map[string][]int32
+	ResumeFetchPartitions(map[string][]int32)
+	SetOffsets(map[string]map[int32]kgo.EpochOffset)
 	AllowRebalance()
 }

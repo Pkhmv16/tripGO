@@ -19,11 +19,11 @@ func New(uc usecaseContract) *Handler {
 func (h *Handler) CreateTrip(ctx context.Context, request *tripv1.CreateTripRequest) (*tripv1.Trip, error) {
 	params, err := fromProto(request)
 	if err != nil {
-		return nil, domainerror.From(err)
+		return nil, domainerror.From(ctx, err)
 	}
 	current, _, err := h.usecase.CreateTrip(ctx, params)
 	if err != nil {
-		return nil, domainerror.From(err)
+		return nil, domainerror.From(ctx, err)
 	}
 	return convert.Trip(current)
 }

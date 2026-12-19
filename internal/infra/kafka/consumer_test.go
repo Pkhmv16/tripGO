@@ -3,6 +3,7 @@ package kafka_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,7 +17,7 @@ import (
 const testCommandsTopic = "trip.commands.v1"
 
 func commandFetches(records ...*kgo.Record) kgo.Fetches {
-	return kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: testCommandsTopic, Partitions: []kgo.FetchPartition{{Partition: 0, Records: records}}}}}}
+	return kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: testCommandsTopic, Partitions: []kgo.FetchPartition{{Partition: records[0].Partition, Records: records}}}}}}
 }
 
 func TestConsumerCommitOrder(t *testing.T) {
@@ -35,12 +36,12 @@ func TestConsumerCommitOrder(t *testing.T) {
 		client.EXPECT().CommitRecords(t.Context(), second).DoAndReturn(func(context.Context, ...*kgo.Record) error { stop(); return nil }),
 		client.EXPECT().AllowRebalance(),
 	)
-	if err := kafka.NewConsumer(client, handler, 2, time.Second).Run(intake, t.Context()); err != nil {
+	if err := kafka.NewConsumer(client, handler, slog.New(slog.DiscardHandler), 2, time.Second).Run(intake, t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestConsumerDoesNotCommitFailedRecord(t *testing.T) {
+func TestConsumerIsolatesFailedPartition(t *testing.T) {
 	failure := errors.New("DLQ publish failed")
 	tests := []struct {
 		name  string
@@ -58,12 +59,40 @@ func TestConsumerDoesNotCommitFailedRecord(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			client := NewMockconsumerClient(ctrl)
 			handler := NewMockcommandHandler(ctrl)
-			record := &kgo.Record{Offset: 1}
-			client.EXPECT().PollRecords(gomock.Any(), 2).Return(commandFetches(record, &kgo.Record{Offset: 2}))
+			intake, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			defer stop()
+			record := &kgo.Record{Topic: testCommandsTopic, Offset: 1, LeaderEpoch: 3}
+			next := &kgo.Record{Topic: testCommandsTopic, Offset: 2}
+			healthy := &kgo.Record{Topic: testCommandsTopic, Partition: 1, Offset: 5}
+			partition := map[string][]int32{testCommandsTopic: {0}}
+			firstPoll := client.EXPECT().PollRecords(intake, 2).Return(commandFetches(record, next))
 			tt.setup(client, handler, record)
-			client.EXPECT().AllowRebalance()
-			if err := kafka.NewConsumer(client, handler, 2, time.Second).Run(t.Context(), t.Context()); !errors.Is(err, failure) {
-				t.Fatalf("Run=%v", err)
+			gomock.InOrder(
+				firstPoll,
+				client.EXPECT().PauseFetchPartitions(partition).Return(partition),
+				client.EXPECT().SetOffsets(map[string]map[int32]kgo.EpochOffset{
+					testCommandsTopic: {0: {Epoch: 3, Offset: 1}},
+				}),
+				client.EXPECT().AllowRebalance(),
+				client.EXPECT().PollRecords(gomock.Any(), 2).Return(commandFetches(healthy)),
+				handler.EXPECT().Handle(gomock.Any(), healthy).Return(nil),
+				client.EXPECT().CommitRecords(gomock.Any(), healthy).Return(nil),
+				client.EXPECT().AllowRebalance(),
+				client.EXPECT().PollRecords(gomock.Any(), 2).DoAndReturn(func(ctx context.Context, _ int) kgo.Fetches {
+					<-ctx.Done()
+					return kgo.Fetches{{Topics: []kgo.FetchTopic{{Partitions: []kgo.FetchPartition{{Err: ctx.Err()}}}}}}
+				}),
+				client.EXPECT().AllowRebalance(),
+				client.EXPECT().ResumeFetchPartitions(partition),
+				client.EXPECT().PollRecords(intake, 2).Return(commandFetches(record, next)),
+				handler.EXPECT().Handle(gomock.Any(), record).Return(nil),
+				client.EXPECT().CommitRecords(gomock.Any(), record).Return(nil),
+				handler.EXPECT().Handle(gomock.Any(), next).Return(nil),
+				client.EXPECT().CommitRecords(gomock.Any(), next).DoAndReturn(func(context.Context, ...*kgo.Record) error { stop(); return nil }),
+				client.EXPECT().AllowRebalance(),
+			)
+			if err := kafka.NewConsumer(client, handler, slog.New(slog.DiscardHandler), 2, time.Second).Run(intake, t.Context()); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -82,7 +111,7 @@ func TestConsumerDrainsCurrentRecord(t *testing.T) {
 		client.EXPECT().CommitRecords(t.Context(), record).Return(nil),
 		client.EXPECT().AllowRebalance(),
 	)
-	if err := kafka.NewConsumer(client, handler, 2, time.Second).Run(intake, t.Context()); err != nil {
+	if err := kafka.NewConsumer(client, handler, slog.New(slog.DiscardHandler), 2, time.Second).Run(intake, t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -133,7 +162,9 @@ func TestConsumerProcessesPartitionsIndependently(t *testing.T) {
 	}).Times(6)
 	client.EXPECT().AllowRebalance()
 	done := make(chan error, 1)
-	go func() { done <- kafka.NewConsumer(client, handler, 2, time.Second).Run(intake, ctx) }()
+	go func() {
+		done <- kafka.NewConsumer(client, handler, slog.New(slog.DiscardHandler), 2, time.Second).Run(intake, ctx)
+	}()
 	for range 2 {
 		select {
 		case <-started:

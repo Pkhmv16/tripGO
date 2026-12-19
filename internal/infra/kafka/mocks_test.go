@@ -153,6 +153,20 @@ func (mr *MockconsumerClientMockRecorder) CommitRecords(arg0 any, arg1 ...any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CommitRecords", reflect.TypeOf((*MockconsumerClient)(nil).CommitRecords), varargs...)
 }
 
+// PauseFetchPartitions mocks base method.
+func (m *MockconsumerClient) PauseFetchPartitions(arg0 map[string][]int32) map[string][]int32 {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PauseFetchPartitions", arg0)
+	ret0, _ := ret[0].(map[string][]int32)
+	return ret0
+}
+
+// PauseFetchPartitions indicates an expected call of PauseFetchPartitions.
+func (mr *MockconsumerClientMockRecorder) PauseFetchPartitions(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PauseFetchPartitions", reflect.TypeOf((*MockconsumerClient)(nil).PauseFetchPartitions), arg0)
+}
+
 // PollRecords mocks base method.
 func (m *MockconsumerClient) PollRecords(arg0 context.Context, arg1 int) kgo.Fetches {
 	m.ctrl.T.Helper()
@@ -165,4 +179,28 @@ func (m *MockconsumerClient) PollRecords(arg0 context.Context, arg1 int) kgo.Fet
 func (mr *MockconsumerClientMockRecorder) PollRecords(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PollRecords", reflect.TypeOf((*MockconsumerClient)(nil).PollRecords), arg0, arg1)
+}
+
+// ResumeFetchPartitions mocks base method.
+func (m *MockconsumerClient) ResumeFetchPartitions(arg0 map[string][]int32) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "ResumeFetchPartitions", arg0)
+}
+
+// ResumeFetchPartitions indicates an expected call of ResumeFetchPartitions.
+func (mr *MockconsumerClientMockRecorder) ResumeFetchPartitions(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResumeFetchPartitions", reflect.TypeOf((*MockconsumerClient)(nil).ResumeFetchPartitions), arg0)
+}
+
+// SetOffsets mocks base method.
+func (m *MockconsumerClient) SetOffsets(arg0 map[string]map[int32]kgo.EpochOffset) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetOffsets", arg0)
+}
+
+// SetOffsets indicates an expected call of SetOffsets.
+func (mr *MockconsumerClientMockRecorder) SetOffsets(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetOffsets", reflect.TypeOf((*MockconsumerClient)(nil).SetOffsets), arg0)
 }

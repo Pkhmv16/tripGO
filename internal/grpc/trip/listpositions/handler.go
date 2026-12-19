@@ -20,11 +20,11 @@ func New(uc usecaseContract) *Handler {
 func (h *Handler) ListPositions(ctx context.Context, request *tripv1.ListPositionsRequest) (*tripv1.ListPositionsResponse, error) {
 	filter, err := fromProto(request)
 	if err != nil {
-		return nil, domainerror.From(err)
+		return nil, domainerror.From(ctx, err)
 	}
 	points, err := h.usecase.ListPositionsFiltered(ctx, trip.TripId(request.TripId), filter)
 	if err != nil {
-		return nil, domainerror.From(err)
+		return nil, domainerror.From(ctx, err)
 	}
 	response := &tripv1.ListPositionsResponse{Positions: make([]*tripv1.Position, 0, len(points))}
 	for _, point := range points {

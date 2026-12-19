@@ -7,21 +7,15 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-type consumerLagReader interface {
-	CountLag(context.Context) (int64, error)
-}
-
-func ObserveConsumerLag(meter metric.Meter, reader consumerLagReader) error {
+func ObserveConsumerLag(meter metric.Meter, latest func() (int64, bool)) error {
 	lag, err := meter.Int64ObservableGauge("tripgo.consumer.lag", metric.WithUnit("{message}"), metric.WithDescription("Consumer group lag across command topic partitions"))
 	if err != nil {
 		return fmt.Errorf("create consumer lag metric: %w", err)
 	}
-	_, err = meter.RegisterCallback(func(ctx context.Context, observer metric.Observer) error {
-		count, err := reader.CountLag(ctx)
-		if err != nil {
-			return fmt.Errorf("observe consumer lag: %w", err)
+	_, err = meter.RegisterCallback(func(_ context.Context, observer metric.Observer) error {
+		if count, ok := latest(); ok {
+			observer.ObserveInt64(lag, count)
 		}
-		observer.ObserveInt64(lag, count)
 		return nil
 	}, lag)
 	if err != nil {

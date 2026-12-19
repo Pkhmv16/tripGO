@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 
@@ -15,8 +16,10 @@ import (
 )
 
 type commandConsumption struct {
-	client   *kgo.Client
-	consumer *kafka.Consumer
+	client      *kgo.Client
+	consumer    *kafka.Consumer
+	lagReader   *kafka.ConsumerLagReader
+	lagInterval time.Duration
 }
 
 func (c *Container) initCommands(cfg config.Config, creator *create.Usecase) error {
@@ -26,22 +29,32 @@ func (c *Container) initCommands(cfg config.Config, creator *create.Usecase) err
 	}
 	const scope = "github.com/Pkhmv16/tripGO/internal/consumer/tripcommands"
 	lagReader := kafka.NewConsumerLagReader(client, cfg.ConsumerGroup, cfg.TripCommandsTopic, cfg.ConsumerLagTimeout)
-	if err := telemetry.ObserveConsumerLag(c.metrics.Meter(scope), lagReader); err != nil {
+	if err := telemetry.ObserveConsumerLag(c.metrics.Meter(scope), lagReader.Latest); err != nil {
 		client.Close()
 		return err
 	}
-	handler, err := tripcommands.New(creator, kafka.NewDeadLetterPublisher(client, cfg.TripCommandsDLQTopic), c.logger, c.tracing.Tracer(scope), c.metrics.Meter(scope))
+	handler, err := tripcommands.New(creator, kafka.NewDeadLetterPublisher(c.broker, cfg.TripCommandsDLQTopic), c.logger, c.tracing.Tracer(scope), c.metrics.Meter(scope))
 	if err != nil {
 		client.Close()
 		return err
 	}
-	c.commands = &commandConsumption{client: client, consumer: kafka.NewConsumer(client, handler, cfg.ConsumerWorkers, cfg.ConsumerPollErrorDelay)}
+	c.commands = &commandConsumption{
+		client:      client,
+		consumer:    kafka.NewConsumer(client, handler, c.logger, cfg.ConsumerWorkers, cfg.ConsumerPollErrorDelay),
+		lagReader:   lagReader,
+		lagInterval: cfg.OTelMetricInterval,
+	}
 	return nil
 }
 
 func (c *commandConsumption) start(ctx context.Context, logger *slog.Logger) func(context.Context) error {
 	intake, stopIntake := context.WithCancel(ctx)
 	work, stopWork := context.WithCancel(ctx)
+	lagDone := make(chan struct{})
+	go func() {
+		defer close(lagDone)
+		c.lagReader.Run(intake, c.lagInterval, logger)
+	}()
 	done := make(chan error, 1)
 	go func() {
 		err := c.consumer.Run(intake, work)
@@ -55,6 +68,7 @@ func (c *commandConsumption) start(ctx context.Context, logger *slog.Logger) fun
 		stopAtDeadline := context.AfterFunc(shutdown, stopWork)
 		defer stopAtDeadline()
 		defer stopWork()
+		<-lagDone
 		return <-done
 	}
 }

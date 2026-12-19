@@ -171,10 +171,10 @@ func TestUsecaseCreateTrip(t *testing.T) {
 			}
 			tt.setup(f)
 			uc := create.New(f.repo, f.history, f.keys, NewMockprocessedCommandRepository(ctrl), f.tx, f.ids, f.log, tracer, metricnoop.Int64Counter{})
-			before := time.Now()
+			before := time.Now().Truncate(time.Microsecond)
 			got, created, err := uc.CreateTrip(ctx, tt.params)
 			assertUsecaseSpan(t, recorder, parent, tt.wantErr)
-			after := time.Now()
+			after := time.Now().Truncate(time.Microsecond)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("CreateTrip() error = %v, want %v", err, tt.wantErr)
 			}
@@ -186,6 +186,9 @@ func TestUsecaseCreateTrip(t *testing.T) {
 			}
 			if got == nil || !created {
 				t.Fatalf("success returned trip=%+v created=%v", got, created)
+			}
+			if !got.StartedAt.Equal(got.StartedAt.Truncate(time.Microsecond)) {
+				t.Errorf("started_at = %v exceeds microsecond precision", got.StartedAt)
 			}
 			if got.Id != testTripID || got.StartedAt.Before(before) || got.StartedAt.After(after) {
 				t.Errorf("unexpected result: %+v", got)

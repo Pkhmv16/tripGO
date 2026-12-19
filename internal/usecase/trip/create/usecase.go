@@ -116,7 +116,7 @@ func createTripHash(p model.CreateTripParams) ([]byte, error) {
 }
 
 func (uc *Usecase) insertTrip(ctx context.Context, p model.CreateTripParams, requestHash []byte) (*domaintrip.Trip, error) {
-	now := time.Now()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	tripId := domaintrip.TripId(uc.idGenerator.Generate())
 
 	trip := domaintrip.NewTrip(

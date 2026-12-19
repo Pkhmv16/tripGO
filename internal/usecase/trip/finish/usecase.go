@@ -50,7 +50,7 @@ func (uc *Usecase) FinishTrip(ctx context.Context, tripId string) (result *domai
 		}
 
 		previousStatus := trip.Status
-		now := time.Now()
+		now := time.Now().UTC().Truncate(time.Microsecond)
 		if err := trip.Finish(now); err != nil {
 			return err
 		}
