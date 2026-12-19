@@ -5,6 +5,7 @@ import (
 	"context"
 
 	domaintrip "github.com/Pkhmv16/tripGO/internal/domain/trip"
+	"github.com/Pkhmv16/tripGO/internal/model"
 )
 
 type tripRepository interface {
@@ -16,6 +17,14 @@ type tripStatusChangeRepository interface {
 }
 type txManager interface {
 	Do(context.Context, func(context.Context) error) error
+}
+
+type eventPublisher interface {
+	PublishTripCompleted(context.Context, model.TripCompletedEvent) error
+}
+
+type idGenerator interface {
+	Generate() string
 }
 
 type logger interface {

@@ -9,15 +9,32 @@ import (
 
 	"github.com/Pkhmv16/tripGO/internal/domain/trip"
 	"github.com/Pkhmv16/tripGO/internal/infra/postgres/transaction"
+	"github.com/Pkhmv16/tripGO/internal/model"
 )
 
 func (r *Repository) ListByTrip(ctx context.Context, id trip.TripId) ([]trip.Position, error) {
-	query, args, err := squirrel.Select("id", "latitude", "longitude", "recorded_at").
+	return r.ListByTripFiltered(ctx, id, model.PositionFilter{})
+}
+
+func (r *Repository) ListByTripFiltered(ctx context.Context, id trip.TripId, filter model.PositionFilter) ([]trip.Position, error) {
+	if err := filter.Validate(); err != nil {
+		return nil, err
+	}
+	builder := squirrel.Select("id", "latitude", "longitude", "recorded_at").
 		From("trip_positions").
 		Where(squirrel.Eq{"trip_id": id}).
 		OrderBy("recorded_at ASC", "id ASC").
-		PlaceholderFormat(squirrel.Dollar).
-		ToSql()
+		PlaceholderFormat(squirrel.Dollar)
+	if filter.From != nil {
+		builder = builder.Where(squirrel.GtOrEq{"recorded_at": *filter.From})
+	}
+	if filter.To != nil {
+		builder = builder.Where(squirrel.LtOrEq{"recorded_at": *filter.To})
+	}
+	if filter.Limit > 0 {
+		builder = builder.Limit(uint64(filter.Limit))
+	}
+	query, args, err := builder.ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build list trip positions: %w", err)
 	}

@@ -2,6 +2,7 @@ package container
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Pkhmv16/tripGO/internal/config"
 	"github.com/Pkhmv16/tripGO/internal/gateway/push"
+	grpcmiddleware "github.com/Pkhmv16/tripGO/internal/grpc/middleware"
 	"github.com/Pkhmv16/tripGO/internal/infra/clock"
 	"github.com/Pkhmv16/tripGO/internal/infra/telemetry"
 	triprepository "github.com/Pkhmv16/tripGO/internal/repository/postgres/trip"
@@ -21,7 +23,7 @@ type positionPolling struct {
 	queue    *positions.Queue
 	scanner  *positions.Scanner
 	workers  *positions.Pool
-	push     *push.Gateway
+	push     *push.GRPCGateway
 	interval time.Duration
 }
 
@@ -32,7 +34,11 @@ func newPositionPolling(cfg config.Config, trips *triprepository.PgTripRepositor
 	if err != nil {
 		return nil, err
 	}
-	gateway, err := push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout, tracing)
+	clientInterceptor, err := grpcmiddleware.Client(tracing.Tracer(scope), meter)
+	if err != nil {
+		return nil, err
+	}
+	gateway, err := push.NewGRPC(cfg.PushGRPCAddr, cfg.PushRequestTimeout, clientInterceptor)
 	if err != nil {
 		return nil, fmt.Errorf("create push gateway: %w", err)
 	}
@@ -41,7 +47,7 @@ func newPositionPolling(cfg config.Config, trips *triprepository.PgTripRepositor
 	scanner := positions.NewScanner(trips, queue, cfg.PositionStaleAfter, cfg.PositionBatchSize, logger, tracer, instruments.StaleChecks, instruments.PositionRequests, instruments.RowsRead)
 	workers := positions.NewPool(queue, gateway, cfg.PositionWorkers, cfg.PushRequestTimeout, logger, tracer, instruments.PositionRequests, instruments.RequestDuration)
 	if err := telemetry.ObservePositionPolling(meter, queue.Len, workers.Active); err != nil {
-		return nil, err
+		return nil, errors.Join(err, gateway.Close())
 	}
 	return &positionPolling{queue: queue, scanner: scanner, workers: workers, push: gateway, interval: cfg.PositionCheckInterval}, nil
 }

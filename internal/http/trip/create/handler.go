@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/google/uuid"
-
 	"github.com/Pkhmv16/tripGO/internal/domain/trip"
 	api "github.com/Pkhmv16/tripGO/internal/generated"
 	"github.com/Pkhmv16/tripGO/internal/http/domainerror"
@@ -57,34 +55,13 @@ func (h *Handler) CreateTrip(w http.ResponseWriter, r *http.Request, params api.
 		return
 	}
 
-	if body.UserId == uuid.Nil {
-		domainerror.Write(w, r, &trip.ValidationError{Field: "user_id", Reason: "must be a non-zero UUID"})
-		return
-	}
-	if body.DriverId == uuid.Nil {
-		domainerror.Write(w, r, &trip.ValidationError{Field: "driver_id", Reason: "must be a non-zero UUID"})
-		return
-	}
-	if err := validateCoordinate("start_point", body.StartPoint); err != nil {
-		domainerror.Write(w, r, err)
-		return
-	}
-	if err := validateCoordinate("end_point", body.EndPoint); err != nil {
-		domainerror.Write(w, r, err)
-		return
-	}
-	if body.Price < 0 {
-		domainerror.Write(w, r, &trip.ValidationError{Field: "price", Reason: "must be non-negative"})
-		return
-	}
-
 	var idempotencyKey *string
 
 	if params.IdempotencyKey != nil {
 		idempotencyKey = new(params.IdempotencyKey.String())
 	}
 
-	trip, created, err := h.usecase.CreateTrip(r.Context(), model.CreateTripParams{
+	createParams := model.CreateTripParams{
 		UserId:         trip.UserId(body.UserId.String()),
 		DriverId:       trip.DriverId(body.DriverId.String()),
 		StartLatitude:  body.StartPoint.Latitude,
@@ -93,7 +70,12 @@ func (h *Handler) CreateTrip(w http.ResponseWriter, r *http.Request, params api.
 		EndLongitude:   body.EndPoint.Longitude,
 		Price:          body.Price,
 		IdempotencyKey: idempotencyKey,
-	})
+	}
+	if err := createParams.Validate(); err != nil {
+		domainerror.Write(w, r, err)
+		return
+	}
+	trip, created, err := h.usecase.CreateTrip(r.Context(), createParams)
 	if err != nil {
 		domainerror.Write(w, r, err)
 		return

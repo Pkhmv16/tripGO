@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	domaintrip "github.com/Pkhmv16/tripGO/internal/domain/trip"
+	"github.com/Pkhmv16/tripGO/internal/model"
 	triprepository "github.com/Pkhmv16/tripGO/internal/repository/postgres/trip"
 	"github.com/Pkhmv16/tripGO/internal/repository/postgres/tripposition"
 	testpostgres "github.com/Pkhmv16/tripGO/internal/testutil/postgres"
@@ -52,5 +53,32 @@ func TestListPositionsOrdersByRecordedAtThenID(t *testing.T) {
 	want := []int64{inserted[1], inserted[2], inserted[0]}
 	if !slices.Equal(ids, want) {
 		t.Errorf("position IDs = %v, want %v", ids, want)
+	}
+	tests := []struct {
+		name   string
+		filter model.PositionFilter
+		want   []int64
+	}{
+		{name: "from inclusive", filter: model.PositionFilter{From: &now}, want: []int64{inserted[0]}},
+		{name: "to inclusive", filter: model.PositionFilter{To: &recordedTimes[1]}, want: []int64{inserted[1], inserted[2]}},
+		{name: "exact time", filter: model.PositionFilter{From: &recordedTimes[1], To: &recordedTimes[1]}, want: []int64{inserted[1], inserted[2]}},
+		{name: "limit preserves tie order", filter: model.PositionFilter{Limit: 1}, want: []int64{inserted[1]}},
+		{name: "filter before limit", filter: model.PositionFilter{From: &now, Limit: 1}, want: []int64{inserted[0]}},
+		{name: "empty range", filter: model.PositionFilter{From: new(now.Add(time.Second))}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := positions.ListByTripFiltered(ctx, ride.Id, tt.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotIDs := make([]int64, 0, len(got))
+			for _, point := range got {
+				gotIDs = append(gotIDs, point.ID)
+			}
+			if !slices.Equal(gotIDs, tt.want) {
+				t.Fatalf("position IDs = %v, want %v", gotIDs, tt.want)
+			}
+		})
 	}
 }

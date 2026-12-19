@@ -13,12 +13,21 @@ import (
 )
 
 type Config struct {
+	BrokerBrokers          []string
+	TripEventsTopic        string
+	TripCommandsTopic      string
+	TripCommandsDLQTopic   string
+	ConsumerGroup          string
+	ConsumerWorkers        int
+	ConsumerPollErrorDelay time.Duration
+	ConsumerLagTimeout     time.Duration
+	BrokerPublishTimeout   time.Duration
 	PositionCheckInterval  time.Duration
 	PositionStaleAfter     time.Duration
 	PositionWorkers        int
 	PositionQueueSize      int
 	PositionBatchSize      int
-	PushHTTPURL            string
+	PushGRPCAddr           string
 	PushRequestTimeout     time.Duration
 	OTelEndpoint           string
 	OTelProtocol           string
@@ -30,6 +39,7 @@ type Config struct {
 	OTelMetricInterval     time.Duration
 	OTelMetricTimeout      time.Duration
 	HTTPAddr               string
+	GRPCAddr               string
 	HTTPReadTimeout        time.Duration
 	HTTPReadHeaderTimeout  time.Duration
 	HTTPWriteTimeout       time.Duration
@@ -146,7 +156,67 @@ func LoadConfig() (Config, error) {
 	if err := cfg.loadPositionPolling(); err != nil {
 		return Config{}, err
 	}
+	if err := cfg.loadKafka(); err != nil {
+		return Config{}, err
+	}
+	cfg.GRPCAddr = strings.TrimSpace(os.Getenv("GRPC_ADDR"))
+	if cfg.GRPCAddr == "" {
+		cfg.GRPCAddr = ":9091"
+	}
+	_, grpcPort, err := net.SplitHostPort(cfg.GRPCAddr)
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid GRPC_ADDR: %w", err)
+	}
+	grpcPortNumber, err := strconv.Atoi(grpcPort)
+	if err != nil || grpcPortNumber < 1 || grpcPortNumber > 65535 {
+		return Config{}, fmt.Errorf("GRPC_ADDR must contain a port between 1 and 65535")
+	}
 	return cfg, nil
+}
+
+func (cfg *Config) loadKafka() error {
+	raw := strings.TrimSpace(os.Getenv("BROKER_BROKERS"))
+	if raw == "" {
+		return fmt.Errorf("BROKER_BROKERS is required")
+	}
+	for _, broker := range strings.Split(raw, ",") {
+		broker = strings.TrimSpace(broker)
+		if broker == "" {
+			return fmt.Errorf("BROKER_BROKERS must contain non-empty addresses")
+		}
+		cfg.BrokerBrokers = append(cfg.BrokerBrokers, broker)
+	}
+	cfg.TripEventsTopic = strings.TrimSpace(os.Getenv("TRIP_EVENTS_TOPIC"))
+	if cfg.TripEventsTopic == "" {
+		cfg.TripEventsTopic = "trip.events.v1"
+	}
+	var err error
+	cfg.TripCommandsTopic = strings.TrimSpace(os.Getenv("TRIP_COMMANDS_TOPIC"))
+	if cfg.TripCommandsTopic == "" {
+		cfg.TripCommandsTopic = "trip.commands.v1"
+	}
+	cfg.TripCommandsDLQTopic = strings.TrimSpace(os.Getenv("TRIP_COMMANDS_DLQ_TOPIC"))
+	if cfg.TripCommandsDLQTopic == "" {
+		cfg.TripCommandsDLQTopic = "trip.commands.v1.dlq"
+	}
+	cfg.ConsumerGroup = strings.TrimSpace(os.Getenv("CONSUMER_GROUP"))
+	if cfg.ConsumerGroup == "" {
+		cfg.ConsumerGroup = "trip-service"
+	}
+	cfg.ConsumerWorkers, err = readPositiveInt("CONSUMER_WORKERS", 4)
+	if err != nil {
+		return err
+	}
+	cfg.ConsumerPollErrorDelay, err = readPositiveDuration("CONSUMER_POLL_ERROR_DELAY", time.Second)
+	if err != nil {
+		return err
+	}
+	cfg.ConsumerLagTimeout, err = readPositiveDuration("CONSUMER_LAG_TIMEOUT", 2*time.Second)
+	if err != nil {
+		return err
+	}
+	cfg.BrokerPublishTimeout, err = readPositiveDuration("BROKER_PUBLISH_TIMEOUT", 3*time.Second)
+	return err
 }
 
 func (cfg *Config) loadPositionPolling() error {
@@ -171,9 +241,9 @@ func (cfg *Config) loadPositionPolling() error {
 	if err != nil {
 		return err
 	}
-	cfg.PushHTTPURL = strings.TrimSpace(os.Getenv("PUSH_HTTP_URL"))
-	if cfg.PushHTTPURL == "" {
-		return fmt.Errorf("PUSH_HTTP_URL is required")
+	cfg.PushGRPCAddr = strings.TrimSpace(os.Getenv("PUSH_GRPC_ADDR"))
+	if cfg.PushGRPCAddr == "" {
+		return fmt.Errorf("PUSH_GRPC_ADDR is required")
 	}
 	cfg.PushRequestTimeout, err = readPositiveDuration("PUSH_REQUEST_TIMEOUT", time.Second)
 	return err
