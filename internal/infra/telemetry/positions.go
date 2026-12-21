@@ -12,6 +12,7 @@ type PositionMetrics struct {
 	PositionRequests metric.Int64Counter
 	RequestDuration  metric.Float64Histogram
 	RowsRead         metric.Int64Histogram
+	RateDecisions    metric.Int64Counter
 }
 
 func NewPositionMetrics(meter metric.Meter) (PositionMetrics, error) {
@@ -31,7 +32,14 @@ func NewPositionMetrics(meter metric.Meter) (PositionMetrics, error) {
 	if err != nil {
 		return PositionMetrics{}, fmt.Errorf("create stale scan rows metric: %w", err)
 	}
-	return PositionMetrics{StaleChecks: staleChecks, PositionRequests: requests, RequestDuration: duration, RowsRead: rowsRead}, nil
+	decisions, err := meter.Int64Counter("tripgo.ratelimit.decisions")
+	if err != nil {
+		return PositionMetrics{}, fmt.Errorf("create rate limit decisions metric: %w", err)
+	}
+	return PositionMetrics{
+		StaleChecks: staleChecks, PositionRequests: requests, RequestDuration: duration,
+		RowsRead: rowsRead, RateDecisions: decisions,
+	}, nil
 }
 
 func ObservePositionPolling(meter metric.Meter, queueSize func() int, activeWorkers func() int64) error {

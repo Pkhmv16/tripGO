@@ -17,15 +17,14 @@ import (
 )
 
 type TripEventsPublisher struct {
-	client    producer
+	publisher *Publisher
 	topic     string
-	timeout   time.Duration
 	tracer    trace.Tracer
 	published metric.Int64Counter
 	duration  metric.Float64Histogram
 }
 
-func NewTripEventsPublisher(client producer, topic string, timeout time.Duration, tracer trace.Tracer, meter metric.Meter) (*TripEventsPublisher, error) {
+func NewTripEventsPublisher(publisher *Publisher, topic string, tracer trace.Tracer, meter metric.Meter) (*TripEventsPublisher, error) {
 	published, err := meter.Int64Counter("tripgo.events.published")
 	if err != nil {
 		return nil, fmt.Errorf("create events published metric: %w", err)
@@ -34,7 +33,7 @@ func NewTripEventsPublisher(client producer, topic string, timeout time.Duration
 	if err != nil {
 		return nil, fmt.Errorf("create publish duration metric: %w", err)
 	}
-	return &TripEventsPublisher{client: client, topic: topic, timeout: timeout, tracer: tracer, published: published, duration: duration}, nil
+	return &TripEventsPublisher{publisher: publisher, topic: topic, tracer: tracer, published: published, duration: duration}, nil
 }
 
 func (p *TripEventsPublisher) PublishTripCompleted(ctx context.Context, event model.TripCompletedEvent) (err error) {
@@ -69,9 +68,7 @@ func (p *TripEventsPublisher) PublishTripCompleted(ctx context.Context, event mo
 	for key, value := range carrier {
 		headers = append(headers, kgo.RecordHeader{Key: key, Value: []byte(value)})
 	}
-	ctx, cancel := context.WithTimeout(ctx, p.timeout)
-	defer cancel()
-	err = p.client.ProduceSync(ctx, &kgo.Record{Topic: p.topic, Key: []byte(event.TripID), Value: payload, Headers: headers}).FirstErr()
+	err = p.publisher.publish(ctx, kgo.Record{Topic: p.topic, Key: []byte(event.TripID), Value: payload, Headers: headers})
 	if err != nil {
 		return fmt.Errorf("publish trip completed event: %w", err)
 	}

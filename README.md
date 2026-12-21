@@ -1,4 +1,4 @@
-# TripGO - HTTP, gRPC и события
+ # TripGO - HTTP, gRPC и события
 
 Лабораторные работы 1-4: API поездок и координат по HTTP и gRPC, PostgreSQL, фоновый опрос координат, события и команды Kafka, observability.
 
@@ -155,9 +155,15 @@ HTTP/gRPC-хендлеры и Kafka consumer вызывают usecase, кото�
 
 Сканер последовательно выбирает устаревшие активные поездки батчами и передаёт их ограниченной очереди с дедупликацией. Воркеры запрашивают координаты через gRPC `PushService.SendPush` с `kind=REQUEST_POSITION`, `recipient_id=driver_id` и `data.trip_id`.
 
-Гейтвей `internal/gateway/push` создаёт одно gRPC-соединение по адресу `PUSH_GRPC_ADDR` и использует его для всех вызовов. Таймаут каждого вызова задаётся через `PUSH_REQUEST_TIMEOUT`. Ошибки `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `RESOURCE_EXHAUSTED` сохраняют свой код в логах и метрике `rpc.client.duration`.
+Гейтвей `internal/gateway/push` создаёт одно gRPC-соединение по адресу `PUSH_GRPC_ADDR` и использует его для всех вызовов. Ошибки `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `RESOURCE_EXHAUSTED` сохраняют свой код в логах и метрике `rpc.client.duration`.
 
 При shutdown HTTP и gRPC завершают запросы, consumer перестаёт брать новые сообщения и дорабатывает текущие, сканер останавливается, очередь и воркеры завершают работу. Общий бюджет задаёт `SHUTDOWN_TIMEOUT`. Для gRPC используется `GracefulStop` с принудительной остановкой по истечении бюджета; затем закрываются клиенты, телеметрия и пул БД.
+
+## Устойчивость
+
+Все воркеры одного экземпляра сервиса используют общий Token Bucket. Каждая попытка `SendPush`, включая повторы, расходует один токен. По умолчанию запас составляет 40 токенов (`PUSH_RATE_LIMIT_BURST`) и пополняется на 20 токенов в секунду (`PUSH_RATE_LIMIT_RPS`).
+
+При пустом бакете воркер ждёт токен, чтобы пережить короткий всплеск нагрузки. Общий лимит `PUSH_REQUEST_TIMEOUT` включает ожидание токена, задержки между попытками и сами вызовы. Счётчик `tripgo.ratelimit.decisions` с `operation=push.send` учитывает каждую попытку один раз. Значение `result=allowed` означает немедленный допуск, `result=throttled` - необходимость ждать.
 
 ## Проверки и генерация
 

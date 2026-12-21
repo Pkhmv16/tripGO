@@ -36,6 +36,7 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/http/trip/get"
 	"github.com/Pkhmv16/tripGO/internal/http/trip/listpositions"
 	"github.com/Pkhmv16/tripGO/internal/http/trip/saveposition"
+	"github.com/Pkhmv16/tripGO/internal/infra/kafka"
 	"github.com/Pkhmv16/tripGO/internal/infra/postgres"
 	"github.com/Pkhmv16/tripGO/internal/infra/postgres/transaction"
 	"github.com/Pkhmv16/tripGO/internal/infra/telemetry"
@@ -62,6 +63,7 @@ type Container struct {
 	tracing         *sdktrace.TracerProvider
 	metrics         *sdkmetric.MeterProvider
 	broker          *kgo.Client
+	deadLetters     *kafka.DeadLetterPublisher
 	commands        *commandConsumption
 	stopCommands    func(context.Context) error
 	positions       *positionPolling

@@ -14,6 +14,8 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/gateway/push"
 	grpcmiddleware "github.com/Pkhmv16/tripGO/internal/grpc/middleware"
 	"github.com/Pkhmv16/tripGO/internal/infra/clock"
+	"github.com/Pkhmv16/tripGO/internal/infra/ratelimit"
+	"github.com/Pkhmv16/tripGO/internal/infra/retry"
 	"github.com/Pkhmv16/tripGO/internal/infra/telemetry"
 	triprepository "github.com/Pkhmv16/tripGO/internal/repository/postgres/trip"
 	"github.com/Pkhmv16/tripGO/internal/worker/positions"
@@ -38,7 +40,22 @@ func newPositionPolling(cfg config.Config, trips *triprepository.PgTripRepositor
 	if err != nil {
 		return nil, err
 	}
-	gateway, err := push.NewGRPC(cfg.PushGRPCAddr, cfg.PushRequestTimeout, clientInterceptor)
+	settings := cfg.PushRetry
+	backoff, err := retry.NewBackoff(settings.Initial, settings.Max, settings.Multiplier, settings.Jitter)
+	if err != nil {
+		return nil, fmt.Errorf("create push backoff: %w", err)
+	}
+	const operation = "push.send"
+	observe, err := telemetry.NewRetryObserver(meter, operation)
+	if err != nil {
+		return nil, err
+	}
+	policy := retry.Policy{Backoff: backoff, MaxAttempts: settings.MaxAttempts, Classify: push.Classify, Observe: observe}
+	limiter, err := ratelimit.NewBucket(cfg.PushRateLimitRPS, cfg.PushRateLimitBurst, operation, instruments.RateDecisions)
+	if err != nil {
+		return nil, fmt.Errorf("create push rate limiter: %w", err)
+	}
+	gateway, err := push.NewGRPC(cfg.PushGRPCAddr, cfg.PushRequestTimeout, policy, limiter, clientInterceptor)
 	if err != nil {
 		return nil, fmt.Errorf("create push gateway: %w", err)
 	}

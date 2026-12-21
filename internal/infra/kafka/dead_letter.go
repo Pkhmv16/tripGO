@@ -9,12 +9,12 @@ import (
 )
 
 type DeadLetterPublisher struct {
-	client producer
-	topic  string
+	publisher *Publisher
+	topic     string
 }
 
-func NewDeadLetterPublisher(client producer, topic string) *DeadLetterPublisher {
-	return &DeadLetterPublisher{client: client, topic: topic}
+func NewDeadLetterPublisher(publisher *Publisher, topic string) *DeadLetterPublisher {
+	return &DeadLetterPublisher{publisher: publisher, topic: topic}
 }
 
 func (p *DeadLetterPublisher) Publish(ctx context.Context, original *kgo.Record, reason string, cause error) error {
@@ -27,5 +27,5 @@ func (p *DeadLetterPublisher) Publish(ctx context.Context, original *kgo.Record,
 		kgo.RecordHeader{Key: "dlq.original_offset", Value: []byte(strconv.FormatInt(original.Offset, 10))},
 		kgo.RecordHeader{Key: "dlq.occurred_at", Value: []byte(time.Now().UTC().Format(time.RFC3339Nano))},
 	)
-	return p.client.ProduceSync(ctx, &kgo.Record{Topic: p.topic, Key: original.Key, Value: original.Value, Headers: headers}).FirstErr()
+	return p.publisher.publish(ctx, kgo.Record{Topic: p.topic, Key: original.Key, Value: original.Value, Headers: headers})
 }

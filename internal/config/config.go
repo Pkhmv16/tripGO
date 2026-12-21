@@ -12,6 +12,14 @@ import (
 	"time"
 )
 
+type RetryConfig struct {
+	MaxAttempts int
+	Initial     time.Duration
+	Max         time.Duration
+	Multiplier  float64
+	Jitter      float64
+}
+
 type Config struct {
 	BrokerBrokers          []string
 	TripEventsTopic        string
@@ -22,6 +30,7 @@ type Config struct {
 	ConsumerPollErrorDelay time.Duration
 	ConsumerLagTimeout     time.Duration
 	BrokerPublishTimeout   time.Duration
+	BrokerRetry            RetryConfig
 	PositionCheckInterval  time.Duration
 	PositionStaleAfter     time.Duration
 	PositionWorkers        int
@@ -29,6 +38,9 @@ type Config struct {
 	PositionBatchSize      int
 	PushGRPCAddr           string
 	PushRequestTimeout     time.Duration
+	PushRateLimitRPS       int
+	PushRateLimitBurst     int
+	PushRetry              RetryConfig
 	OTelEndpoint           string
 	OTelProtocol           string
 	OTelSampler            string
@@ -216,7 +228,10 @@ func (cfg *Config) loadKafka() error {
 		return err
 	}
 	cfg.BrokerPublishTimeout, err = readPositiveDuration("BROKER_PUBLISH_TIMEOUT", 3*time.Second)
-	return err
+	if err != nil {
+		return err
+	}
+	return cfg.BrokerRetry.load("BROKER")
 }
 
 func (cfg *Config) loadPositionPolling() error {
@@ -246,7 +261,55 @@ func (cfg *Config) loadPositionPolling() error {
 		return fmt.Errorf("PUSH_GRPC_ADDR is required")
 	}
 	cfg.PushRequestTimeout, err = readPositiveDuration("PUSH_REQUEST_TIMEOUT", time.Second)
+	if err != nil {
+		return err
+	}
+	cfg.PushRateLimitRPS, err = readPositiveInt("PUSH_RATE_LIMIT_RPS", 20)
+	if err != nil {
+		return err
+	}
+	cfg.PushRateLimitBurst, err = readPositiveInt("PUSH_RATE_LIMIT_BURST", 40)
+	if err != nil {
+		return err
+	}
+	return cfg.PushRetry.load("PUSH")
+}
+
+func (cfg *RetryConfig) load(prefix string) error {
+	var err error
+	cfg.MaxAttempts, err = readPositiveInt(prefix+"_RETRY_MAX_ATTEMPTS", 3)
+	if err != nil {
+		return err
+	}
+	cfg.Initial, err = readPositiveDuration(prefix+"_BACKOFF_INITIAL", 100*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	cfg.Max, err = readPositiveDuration(prefix+"_BACKOFF_MAX", 2*time.Second)
+	if err != nil {
+		return err
+	}
+	if cfg.Max < cfg.Initial {
+		return fmt.Errorf("%[1]s_BACKOFF_MAX must be at least %[1]s_BACKOFF_INITIAL", prefix)
+	}
+	cfg.Multiplier, err = readFloatInRange(prefix+"_BACKOFF_MULTIPLIER", 2, 1, math.MaxFloat64)
+	if err != nil {
+		return err
+	}
+	cfg.Jitter, err = readFloatInRange(prefix+"_BACKOFF_JITTER", 0.2, 0, 1)
 	return err
+}
+
+func readFloatInRange(name string, fallback, low, high float64) (float64, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(value) || value < low || value > high {
+		return 0, fmt.Errorf("%s must be between %g and %g", name, low, high)
+	}
+	return value, nil
 }
 
 func readPositiveInt(name string, defaultValue int) (int, error) {

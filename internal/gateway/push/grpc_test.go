@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -15,6 +16,8 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/domain/trip"
 	"github.com/Pkhmv16/tripGO/internal/gateway/push"
 	pushv1 "github.com/Pkhmv16/tripGO/internal/generated/push/v1"
+	"github.com/Pkhmv16/tripGO/internal/infra/ratelimit"
+	"github.com/Pkhmv16/tripGO/internal/infra/retry"
 )
 
 type pushServer struct {
@@ -50,8 +53,11 @@ func TestGRPCRequestPositionSendsCommand(t *testing.T) {
 	}
 }
 
-func TestGRPCRequestPositionPreservesGRPCStatusAfterOneAttempt(t *testing.T) {
-	for _, code := range []codes.Code{codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted} {
+func TestGRPCRequestPositionPreservesGRPCStatus(t *testing.T) {
+	for code, want := range map[codes.Code]int32{
+		codes.Unavailable: 3, codes.DeadlineExceeded: 3, codes.ResourceExhausted: 3,
+		codes.InvalidArgument: 1, codes.Canceled: 1, codes.PermissionDenied: 1,
+	} {
 		t.Run(code.String(), func(t *testing.T) {
 			var attempts atomic.Int32
 			gateway := newGRPCGateway(t, func(context.Context, *pushv1.SendPushRequest) (*pushv1.SendPushResponse, error) {
@@ -61,8 +67,8 @@ func TestGRPCRequestPositionPreservesGRPCStatusAfterOneAttempt(t *testing.T) {
 			if err := gateway.RequestPosition(t.Context(), trip.PositionCandidate{}); status.Code(err) != code {
 				t.Fatalf("error = %v, want %s", err, code)
 			}
-			if got := attempts.Load(); got != 1 {
-				t.Fatalf("attempts = %d, want 1", got)
+			if got := attempts.Load(); got != want {
+				t.Fatalf("attempts = %d, want %d", got, want)
 			}
 		})
 	}
@@ -94,7 +100,16 @@ func newGRPCGateway(t *testing.T, handler func(context.Context, *pushv1.SendPush
 			t.Errorf("serve gRPC: %v", err)
 		}
 	})
-	gateway, err := push.NewGRPC(listener.Addr().String(), timeout, nil)
+	backoff, err := retry.NewBackoff(time.Nanosecond, time.Nanosecond, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := retry.Policy{Backoff: backoff, MaxAttempts: 3, Classify: push.Classify}
+	limiter, err := ratelimit.NewBucket(20, 40, "push.send", metricnoop.Int64Counter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := push.NewGRPC(listener.Addr().String(), timeout, policy, limiter, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

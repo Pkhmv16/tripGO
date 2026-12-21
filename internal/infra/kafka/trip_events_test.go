@@ -71,7 +71,8 @@ func TestPublishTripCompleted(t *testing.T) {
 					}
 					return kgo.ProduceResults{{Record: record, Err: tt.produceErr}}
 				})
-			publisher, err := kafka.NewTripEventsPublisher(client, "trip.events.v1", time.Second,
+			records := kafka.NewPublisher(client, time.Second, testPolicy(t))
+			publisher, err := kafka.NewTripEventsPublisher(records, "trip.events.v1",
 				tracenoop.NewTracerProvider().Tracer("test"), metricnoop.NewMeterProvider().Meter("test"))
 			if err != nil {
 				t.Fatal(err)
