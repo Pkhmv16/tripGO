@@ -33,7 +33,7 @@ func (c *Container) initCommands(cfg config.Config, creator *create.Usecase) err
 		client.Close()
 		return err
 	}
-	handler, err := tripcommands.New(creator, kafka.NewDeadLetterPublisher(c.broker, cfg.TripCommandsDLQTopic), c.logger, c.tracing.Tracer(scope), c.metrics.Meter(scope))
+	handler, err := tripcommands.New(creator, c.deadLetters, c.logger, c.tracing.Tracer(scope), c.metrics.Meter(scope))
 	if err != nil {
 		client.Close()
 		return err

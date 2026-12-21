@@ -36,7 +36,8 @@ func TestDeadLetterPublish(t *testing.T) {
 		}
 		return kgo.ProduceResults{{Record: record}}
 	})
-	if err := kafka.NewDeadLetterPublisher(client, "trip.commands.v1.dlq").Publish(t.Context(), original, "invalid_request", cause); err != nil {
+	records := kafka.NewPublisher(client, time.Second, testPolicy(t))
+	if err := kafka.NewDeadLetterPublisher(records, "trip.commands.v1.dlq").Publish(t.Context(), original, "invalid_request", cause); err != nil {
 		t.Fatal(err)
 	}
 	if len(original.Headers) != 1 {

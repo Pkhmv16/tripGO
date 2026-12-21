@@ -25,12 +25,13 @@ func TestPublisherTimesOutWithoutBrokerResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
-	publisher, err := kafka.NewTripEventsPublisher(client, "trip.events.v1", 25*time.Millisecond,
+	records := kafka.NewPublisher(client, 25*time.Millisecond, testPolicy(t))
+	publisher, err := kafka.NewTripEventsPublisher(records, "trip.events.v1",
 		tracenoop.NewTracerProvider().Tracer("test"), metricnoop.NewMeterProvider().Meter("test"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = publisher.PublishTripCompleted(t.Context(), model.TripCompletedEvent{EventType: model.TripCompletedEventType})
+	err = publisher.Publish(t.Context(), model.OutboxEvent{Payload: []byte("{}"), EventType: model.TripCompletedEventType})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("publish error = %v, want deadline exceeded", err)
 	}

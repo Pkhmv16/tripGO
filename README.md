@@ -1,6 +1,6 @@
-# TripGO - HTTP, gRPC и события
+ # TripGO - HTTP, gRPC и события
 
-Лабораторные работы 1-4: API поездок и координат по HTTP и gRPC, PostgreSQL, фоновый опрос координат, события и команды Kafka, observability.
+Лабораторные работы 1-5: API поездок и координат по HTTP и gRPC, PostgreSQL, фоновый опрос координат, события и команды Kafka, observability.
 
 ## Подготовка окружения
 
@@ -14,7 +14,7 @@ tripgoctl environment start
 tripgoctl connect
 ```
 
-Окружение лабораторной работы 4 задано в `environment.toml`. `tripgoctl` генерирует `.env` с адресами PostgreSQL, коллектора, Push Service и Kafka. Создайте рядом в корне репозитория `.env.local` и добавьте дополнительные настройки сервиса:
+Окружение лабораторной работы 5 задано в `environment.toml`. `tripgoctl` генерирует `.env` с адресами PostgreSQL, коллектора, Push Service и Kafka. Создайте рядом в корне репозитория `.env.local` и добавьте дополнительные настройки сервиса:
 
 ```dotenv
 HTTP_READ_TIMEOUT=10s
@@ -124,10 +124,6 @@ grpcurl -plaintext -d '{"trip_id":"<trip_id>"}' localhost:9091 tripgo.trip.v1.Tr
 
 Ошибки бизнес-обработки сразу направляются в DLQ. Там сохраняются исходные тело и ключ, добавляются `dlq.reason`, `dlq.error`, `dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset`, `dlq.occurred_at`. Ошибка логируется с уровнем `Error`. При ошибке публикации в DLQ или коммита offset consumer приостанавливает только проблемную партицию. Через `CONSUMER_POLL_ERROR_DELAY` он снова читает её с проблемного сообщения. Остальные партиции продолжают работу. Если публикация в DLQ прошла, но коммит не подтвердился, запись в DLQ может повториться.
 
-### Где может потеряться событие
-
-Публикация `trip.completed` выполняется после коммита завершения поездки. Ошибка публикации записывается в лог с уровнем `Error` и в `tripgo.events.published{result="error"}`, но клиент получает успешный ответ. Событие может потеряться при ошибке публикации или падении процесса между коммитом БД и отправкой в Kafka. Outbox в этой работе не реализован.
-
 ### Настройки Kafka
 
 Адрес `BROKER_BROKERS` берётся из `.env`. Остальные параметры можно переопределить в `.env.local`:
@@ -143,7 +139,7 @@ CONSUMER_POLL_ERROR_DELAY=1s
 CONSUMER_LAG_TIMEOUT=2s
 ```
 
-Для проверки отправьте валидную команду, её дубль и `{"broken":true}`. Убедитесь, что создана одна поездка, невалидное сообщение попало в DLQ, следующая валидная команда обрабатывается, а лаг группы возвращается к нулю. После завершения поездки через API проверьте событие в `trip.events.v1`. В PR приложите скриншот DLQ с телом и заголовками.
+Для проверки отправьте валидную команду, её дубль и `{"broken":true}`. Убедитесь, что создана одна поездка, невалидное сообщение попало в DLQ, следующая валидная команда обрабатывается, а лаг группы возвращается к нулю. После завершения поездки через API проверьте событие в `trip.events.v1`.
 
 ## Архитектура
 
@@ -155,9 +151,35 @@ HTTP/gRPC-хендлеры и Kafka consumer вызывают usecase, кото�
 
 Сканер последовательно выбирает устаревшие активные поездки батчами и передаёт их ограниченной очереди с дедупликацией. Воркеры запрашивают координаты через gRPC `PushService.SendPush` с `kind=REQUEST_POSITION`, `recipient_id=driver_id` и `data.trip_id`.
 
-Гейтвей `internal/gateway/push` создаёт одно gRPC-соединение по адресу `PUSH_GRPC_ADDR` и использует его для всех вызовов. Таймаут каждого вызова задаётся через `PUSH_REQUEST_TIMEOUT`. Ошибки `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `RESOURCE_EXHAUSTED` сохраняют свой код в логах и метрике `rpc.client.duration`.
+Гейтвей `internal/gateway/push` создаёт одно gRPC-соединение по адресу `PUSH_GRPC_ADDR` и использует его для всех вызовов. Ошибки `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `RESOURCE_EXHAUSTED` сохраняют свой код в логах и метрике `rpc.client.duration`.
 
 При shutdown HTTP и gRPC завершают запросы, consumer перестаёт брать новые сообщения и дорабатывает текущие, сканер останавливается, очередь и воркеры завершают работу. Общий бюджет задаёт `SHUTDOWN_TIMEOUT`. Для gRPC используется `GracefulStop` с принудительной остановкой по истечении бюджета; затем закрываются клиенты, телеметрия и пул БД.
+
+## Устойчивость
+
+Push Service и Kafka используют экспоненциальный backoff. Для каждого сервиса параметры задаются отдельно с префиксом `PUSH_` или `BROKER_`. По умолчанию:
+
+- `RETRY_MAX_ATTEMPTS=3` - до трёх попыток, включая первую
+- `BACKOFF_INITIAL=100ms`, `BACKOFF_MULTIPLIER=2` - первая задержка 100 мс, каждая следующая вдвое больше
+- `BACKOFF_JITTER=0.2`, `BACKOFF_MAX=2s` - случайное отклонение до 20% в обе стороны, итоговая задержка не превышает 2 секунд
+
+**Push Service.** Повторяем вызов при `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `RESOURCE_EXHAUSTED`, пока остаётся время. При `RESOURCE_EXHAUSTED` учитываем `Retry-After`, если он передан. При `INVALID_ARGUMENT` завершаем задачу сразу.
+
+Все воркеры одного экземпляра сервиса используют общий token bucket. Каждая попытка `SendPush` расходует один токен. По умолчанию бакет вмещает 40 токенов (`PUSH_RATE_LIMIT_BURST`) и пополняется на 20 токенов в секунду (`PUSH_RATE_LIMIT_RPS`). Если токены закончились, воркер ждёт, чтобы пережить короткий всплеск нагрузки. На ожидание токена, задержки и все вызовы вместе отводится `PUSH_REQUEST_TIMEOUT=1s`. Когда время или попытки закончились, воркер фиксирует ошибку и переходит к следующей задаче.
+
+**Circuit Breaker.** Все воркеры одного экземпляра сервиса используют общий брейкер для Push Service. По умолчанию после 3 ошибок подряд (`PUSH_BREAKER_FAILURES`) он переходит из `closed` в `open` и сразу отклоняет новые вызовы. Учитываются `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `INTERNAL`.
+
+Через 10 секунд (`PUSH_BREAKER_OPEN_DURATION`) следующий вызов переводит брейкер в `half-open`. После 2 успешных проб (`PUSH_BREAKER_SUCCESSES`) он возвращается в `closed`. При сбое пробы брейкер снова открывается. Переходы видны в счётчике `tripgo.circuitbreaker.transitions` с атрибутами `operation=push.send`, `from` и `to`.
+
+**Kafka.** Повторяем публикацию при временных ошибках брокера, сетевых таймаутах и обрывах соединения. Общий бюджет одной серии попыток задаёт `BROKER_PUBLISH_TIMEOUT=3s`.
+
+## Вариант A. Transactional Outbox
+
+`FinishTrip` в одной транзакции обновляет поездку, записывает историю статуса и сохраняет `trip.completed` в `outbox_events`. После коммита клиент получает ответ, даже если Kafka недоступна.
+
+По умолчанию фоновый воркер раз в секунду (`OUTBOX_POLL_INTERVAL`) выбирает до 100 готовых событий (`OUTBOX_BATCH_SIZE`). `FOR UPDATE SKIP LOCKED` позволяет репликам пропускать занятые записи. Для каждой поездки воркер берёт только самое раннее неопубликованное событие, чтобы сохранить порядок.
+
+После подтверждения Kafka воркер заполняет `published_at`. При ошибке он увеличивает `attempts`, сохраняет `last_error` и назначает `next_attempt_at` по правилам backoff для Kafka. Если сервис упадёт после отправки, но до коммита, событие может прийти повторно с тем же `event_id`.
 
 ## Проверки и генерация
 
@@ -172,7 +194,7 @@ make test
 Для интеграционных тестов, включая Kafka -> consumer -> PostgreSQL, задайте адрес брокера из `tripgoctl connect`:
 
 ```bash
-TEST_BROKER_BROKERS=localhost:24092 make test-integration
+TEST_BROKER_BROKERS=localhost:25092 make test-integration
 ```
 
 Без `TEST_BROKER_BROKERS` Kafka-тест пропускается. Он использует временные топики, которые удаляются после проверки; PostgreSQL поднимается через `testcontainers-go`.
@@ -201,7 +223,7 @@ go generate ./internal/usecase/... ./internal/http/... ./internal/grpc/... ./int
 
 gRPC передаёт W3C TraceContext через metadata, Kafka - через заголовки. Producer создаёт `publish`, consumer извлекает контекст и продолжает трейс спаном `consume`, затем идут спаны usecase и PostgreSQL.
 
-Для ручной проверки в Console заголовок `traceparent` готового события перенесён в новую валидную команду. В Jaeger под одним Trace ID видна цепочка `publish → consume → trip.create_from_command → INSERT → COMMIT`. Это проверка связи контекстов между разными топиками, автоматического переноса событий в команды нет; `trace_id` в тело JSON не добавляется. Скриншот цепочки прикладывается к PR.
+Для ручной проверки в Console заголовок `traceparent` готового события перенесён в новую валидную команду. В Jaeger под одним Trace ID видна цепочка `publish -> consume -> trip.create_from_command -> INSERT -> COMMIT`. Это проверка связи контекстов между разными топиками, автоматического переноса событий в команды нет; `trace_id` в тело JSON не добавляется.
 
 ### Метрики
 
@@ -231,7 +253,7 @@ tripgo_consumer_lag
 ## Docker
 
 ```bash
-docker build -f deploy/Dockerfile -t trip-service:lab4 .
+docker build -f deploy/Dockerfile -t trip-service:lab5 .
 ```
 
 При запуске контейнера передайте переменные окружения с доступными из контейнера адресами PostgreSQL, OTLP, Push gRPC и Kafka. Адреса `localhost` из хостового `.env` внутри контейнера указывают на сам контейнер.

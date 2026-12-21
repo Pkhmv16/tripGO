@@ -36,10 +36,12 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/http/trip/get"
 	"github.com/Pkhmv16/tripGO/internal/http/trip/listpositions"
 	"github.com/Pkhmv16/tripGO/internal/http/trip/saveposition"
+	"github.com/Pkhmv16/tripGO/internal/infra/kafka"
 	"github.com/Pkhmv16/tripGO/internal/infra/postgres"
 	"github.com/Pkhmv16/tripGO/internal/infra/postgres/transaction"
 	"github.com/Pkhmv16/tripGO/internal/infra/telemetry"
 	"github.com/Pkhmv16/tripGO/internal/infra/uuid"
+	"github.com/Pkhmv16/tripGO/internal/repository/postgres/outbox"
 	"github.com/Pkhmv16/tripGO/internal/repository/postgres/processedcommands"
 	triprepository "github.com/Pkhmv16/tripGO/internal/repository/postgres/trip"
 	tripidempotency "github.com/Pkhmv16/tripGO/internal/repository/postgres/tripidempotency"
@@ -62,6 +64,9 @@ type Container struct {
 	tracing         *sdktrace.TracerProvider
 	metrics         *sdkmetric.MeterProvider
 	broker          *kgo.Client
+	deadLetters     *kafka.DeadLetterPublisher
+	outbox          *outboxPublishing
+	stopOutbox      func(context.Context) error
 	commands        *commandConsumption
 	stopCommands    func(context.Context) error
 	positions       *positionPolling
@@ -126,8 +131,10 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		pool: pool, logger: logger, tracing: tracing, metrics: metrics,
 		positions: polling, shutdownTimeout: cfg.ShutdownTimeout, grpcAddr: cfg.GRPCAddr,
 	}
-	publisher, err := app.initKafka(cfg)
-	if err != nil {
+	txManager := transaction.NewTxManager(pool,
+		cfg.DatabaseRollbackTimeout, cfg.DatabaseQueryTimeout)
+	outboxRepo := outbox.New(pool, cfg.DatabaseQueryTimeout)
+	if err := app.initKafka(cfg, txManager, outboxRepo); err != nil {
 		gatewayErr := polling.push.Close()
 		shutdownErr := errors.Join(metrics.Shutdown(ctx), tracing.Shutdown(ctx))
 		pool.Close()
@@ -135,9 +142,6 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	}
 
 	historyRepo := tripstatushistory.NewPgTripStatusChangeRepository(pool, cfg.DatabaseQueryTimeout)
-
-	txManager := transaction.NewTxManager(pool,
-		cfg.DatabaseRollbackTimeout, cfg.DatabaseQueryTimeout)
 
 	idempotencyRepo := tripidempotency.NewPgIdempotencyRepository(pool, cfg.DatabaseQueryTimeout, cfg.IdempotencyTTL)
 
@@ -152,7 +156,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, errors.Join(err, gatewayErr, shutdownErr)
 	}
 	getUsecase := getusecase.New(tripRepo, logger, tracer)
-	finishUsecase := finishusecase.New(tripRepo, historyRepo, txManager, publisher, uuid.Generator{}, logger, tracer, tripMetrics.Completed)
+	finishUsecase := finishusecase.New(tripRepo, historyRepo, txManager, outboxRepo, uuid.Generator{}, logger, tracer, tripMetrics.Completed)
 	positionRepo := tripposition.New(pool, cfg.DatabaseQueryTimeout)
 	savePositionUsecase := savepositionusecase.New(tripRepo, positionRepo, txManager, polling.queue, logger, tripMetrics.PositionsSaved)
 	listPositionsUsecase := listpositionsusecase.New(tripRepo, positionRepo, logger)
@@ -215,6 +219,7 @@ func (c *Container) Run(ctx context.Context) error {
 		return errors.Join(fmt.Errorf("listen gRPC: %w", err), closeErr, c.shutdown(ctx, nil))
 	}
 	stopPolling := c.positions.start(context.WithoutCancel(ctx))
+	c.stopOutbox = c.outbox.start(context.WithoutCancel(ctx))
 	c.stopCommands = c.commands.start(context.WithoutCancel(ctx), c.logger)
 	c.logger.Info("service started", "address", listener.Addr().String(), "grpc_address", grpcListener.Addr().String())
 	serverDone := make(chan error, 2)
@@ -257,6 +262,12 @@ func (c *Container) shutdown(parent context.Context, stopPolling func(context.Co
 	defer cancel()
 
 	c.logger.InfoContext(ctx, "service stopping")
+	outboxDone := make(chan error, 1)
+	if c.stopOutbox != nil {
+		go func() { outboxDone <- c.stopOutbox(ctx) }()
+	} else {
+		outboxDone <- nil
+	}
 	commandsDone := make(chan error, 1)
 	if c.stopCommands != nil {
 		go func() { commandsDone <- c.stopCommands(ctx) }()
@@ -264,7 +275,7 @@ func (c *Container) shutdown(parent context.Context, stopPolling func(context.Co
 		commandsDone <- nil
 	}
 	shutdownErr := c.shutdownTransports(ctx)
-	shutdownErr = errors.Join(shutdownErr, <-commandsDone)
+	shutdownErr = errors.Join(shutdownErr, <-commandsDone, <-outboxDone)
 	if stopPolling != nil {
 		shutdownErr = errors.Join(shutdownErr, stopPolling(ctx))
 	}

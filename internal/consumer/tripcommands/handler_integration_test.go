@@ -22,6 +22,7 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/domain/trip"
 	"github.com/Pkhmv16/tripGO/internal/infra/kafka"
 	"github.com/Pkhmv16/tripGO/internal/infra/postgres/transaction"
+	"github.com/Pkhmv16/tripGO/internal/infra/retry"
 	tripuuid "github.com/Pkhmv16/tripGO/internal/infra/uuid"
 	"github.com/Pkhmv16/tripGO/internal/model"
 	"github.com/Pkhmv16/tripGO/internal/repository/postgres/processedcommands"
@@ -46,6 +47,22 @@ func (c notifyingCreator) CreateTripFromCommand(ctx context.Context, id string, 
 	current, created, err := c.uc.CreateTripFromCommand(ctx, id, params)
 	c.results <- commandResult{current: current, created: created, err: err}
 	return current, created, err
+}
+
+func newTestDLQ(t *testing.T, brokers, topic string) *kafka.DeadLetterPublisher {
+	t.Helper()
+	const timeout = 5 * time.Second
+	producer, err := kafka.NewClient(strings.Split(brokers, ","), timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(producer.Close)
+	backoff, err := retry.NewBackoff(100*time.Millisecond, 2*time.Second, 2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := kafka.NewPublisher(producer, timeout, retry.Policy{Backoff: backoff, MaxAttempts: 3, Classify: kafka.Classify})
+	return kafka.NewDeadLetterPublisher(records, topic)
 }
 
 func TestCommandFromKafkaToPostgres(t *testing.T) {
@@ -94,7 +111,7 @@ func TestCommandFromKafkaToPostgres(t *testing.T) {
 	}
 	defer client.Close()
 	results := make(chan commandResult, 3)
-	handler, err := tripcommands.New(notifyingCreator{uc: uc, results: results}, kafka.NewDeadLetterPublisher(client, dlq), logger, tracer, metricnoop.NewMeterProvider().Meter("test"))
+	handler, err := tripcommands.New(notifyingCreator{uc: uc, results: results}, newTestDLQ(t, brokers, dlq), logger, tracer, metricnoop.NewMeterProvider().Meter("test"))
 	if err != nil {
 		t.Fatal(err)
 	}

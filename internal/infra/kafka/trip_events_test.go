@@ -25,6 +25,10 @@ func TestPublishTripCompleted(t *testing.T) {
 		DriverID: "8860b315-ec86-42eb-a17c-7c163d721ff5", Price: 1450,
 		StartedAt: local, FinishedAt: local.Add(time.Minute), OccurredAt: local.Add(2 * time.Minute),
 	}
+	stored, err := model.NewTripCompletedOutboxEvent(event)
+	if err != nil {
+		t.Fatal(err)
+	}
 	brokerErr := errors.New("broker unavailable")
 	tests := []struct {
 		name       string
@@ -71,12 +75,13 @@ func TestPublishTripCompleted(t *testing.T) {
 					}
 					return kgo.ProduceResults{{Record: record, Err: tt.produceErr}}
 				})
-			publisher, err := kafka.NewTripEventsPublisher(client, "trip.events.v1", time.Second,
+			records := kafka.NewPublisher(client, time.Second, testPolicy(t))
+			publisher, err := kafka.NewTripEventsPublisher(records, "trip.events.v1",
 				tracenoop.NewTracerProvider().Tracer("test"), metricnoop.NewMeterProvider().Meter("test"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := publisher.PublishTripCompleted(t.Context(), event); !errors.Is(err, tt.produceErr) {
+			if err := publisher.Publish(t.Context(), stored); !errors.Is(err, tt.produceErr) {
 				t.Fatalf("publish error = %v, want %v", err, tt.produceErr)
 			}
 		})

@@ -4,14 +4,32 @@ import (
 	"context"
 	"fmt"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"github.com/Pkhmv16/tripGO/internal/infra/circuitbreaker"
 )
+
+func NewBreakerObserver(meter metric.Meter, operation string) (func(context.Context, circuitbreaker.State, circuitbreaker.State), error) {
+	transitions, err := meter.Int64Counter("tripgo.circuitbreaker.transitions")
+	if err != nil {
+		return nil, fmt.Errorf("create circuit breaker transitions metric: %w", err)
+	}
+	return func(ctx context.Context, from, to circuitbreaker.State) {
+		transitions.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("operation", operation),
+			attribute.String("from", string(from)),
+			attribute.String("to", string(to)),
+		))
+	}, nil
+}
 
 type PositionMetrics struct {
 	StaleChecks      metric.Int64Counter
 	PositionRequests metric.Int64Counter
 	RequestDuration  metric.Float64Histogram
 	RowsRead         metric.Int64Histogram
+	RateDecisions    metric.Int64Counter
 }
 
 func NewPositionMetrics(meter metric.Meter) (PositionMetrics, error) {
@@ -31,7 +49,14 @@ func NewPositionMetrics(meter metric.Meter) (PositionMetrics, error) {
 	if err != nil {
 		return PositionMetrics{}, fmt.Errorf("create stale scan rows metric: %w", err)
 	}
-	return PositionMetrics{StaleChecks: staleChecks, PositionRequests: requests, RequestDuration: duration, RowsRead: rowsRead}, nil
+	decisions, err := meter.Int64Counter("tripgo.ratelimit.decisions")
+	if err != nil {
+		return PositionMetrics{}, fmt.Errorf("create rate limit decisions metric: %w", err)
+	}
+	return PositionMetrics{
+		StaleChecks: staleChecks, PositionRequests: requests, RequestDuration: duration,
+		RowsRead: rowsRead, RateDecisions: decisions,
+	}, nil
 }
 
 func ObservePositionPolling(meter metric.Meter, queueSize func() int, activeWorkers func() int64) error {
