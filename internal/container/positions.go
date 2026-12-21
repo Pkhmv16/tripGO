@@ -13,6 +13,7 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/config"
 	"github.com/Pkhmv16/tripGO/internal/gateway/push"
 	grpcmiddleware "github.com/Pkhmv16/tripGO/internal/grpc/middleware"
+	"github.com/Pkhmv16/tripGO/internal/infra/circuitbreaker"
 	"github.com/Pkhmv16/tripGO/internal/infra/clock"
 	"github.com/Pkhmv16/tripGO/internal/infra/ratelimit"
 	"github.com/Pkhmv16/tripGO/internal/infra/retry"
@@ -55,7 +56,16 @@ func newPositionPolling(cfg config.Config, trips *triprepository.PgTripRepositor
 	if err != nil {
 		return nil, fmt.Errorf("create push rate limiter: %w", err)
 	}
-	gateway, err := push.NewGRPC(cfg.PushGRPCAddr, cfg.PushRequestTimeout, policy, limiter, clientInterceptor)
+	onTransition, err := telemetry.NewBreakerObserver(meter, operation)
+	if err != nil {
+		return nil, err
+	}
+	breaker, err := circuitbreaker.New(cfg.PushBreakerFailures, cfg.PushBreakerOpenFor, cfg.PushBreakerSuccesses,
+		circuitbreaker.Options{IsFailure: push.IsBreakerFailure, OnTransition: onTransition})
+	if err != nil {
+		return nil, fmt.Errorf("create push circuit breaker: %w", err)
+	}
+	gateway, err := push.NewGRPC(cfg.PushGRPCAddr, cfg.PushRequestTimeout, policy, limiter, breaker, clientInterceptor)
 	if err != nil {
 		return nil, fmt.Errorf("create push gateway: %w", err)
 	}

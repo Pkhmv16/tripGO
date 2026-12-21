@@ -15,6 +15,7 @@ type Policy struct {
 	Backoff     Backoff
 	MaxAttempts int
 	Classify    func(error) Decision
+	CanRetry    func() bool
 	Observe     func(context.Context, string)
 }
 
@@ -49,6 +50,9 @@ func (p Policy) Do(ctx context.Context, operation func(context.Context) error) e
 		}
 		if attempt+1 == p.MaxAttempts {
 			p.observe(ctx, "exhausted")
+			return err
+		}
+		if p.CanRetry != nil && !p.CanRetry() {
 			return err
 		}
 		if err := wait(ctx, p.delay(attempt, decision)); err != nil {

@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -43,10 +44,17 @@ func NewPool(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("get test database URL: %v", err)
 	}
-	pool, err := postgresinfra.NewPostgresPool(ctx, postgresinfra.Config{
+	cfg := postgresinfra.Config{
 		URL: dsn, MaxConns: 4, MinConns: 0,
 		MaxConnLifetime: time.Hour, ConnectTimeout: 5 * time.Second,
-	}, noop.NewTracerProvider(), metricnoop.NewMeterProvider())
+	}
+	var pool *pgxpool.Pool
+	for range 4 {
+		pool, err = postgresinfra.NewPostgresPool(ctx, cfg, noop.NewTracerProvider(), metricnoop.NewMeterProvider())
+		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			break
+		}
+	}
 	if err != nil {
 		t.Fatalf("connect to test PostgreSQL: %v", err)
 	}

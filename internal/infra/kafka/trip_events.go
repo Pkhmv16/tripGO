@@ -2,7 +2,6 @@ package kafka
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -36,7 +35,7 @@ func NewTripEventsPublisher(publisher *Publisher, topic string, tracer trace.Tra
 	return &TripEventsPublisher{publisher: publisher, topic: topic, tracer: tracer, published: published, duration: duration}, nil
 }
 
-func (p *TripEventsPublisher) PublishTripCompleted(ctx context.Context, event model.TripCompletedEvent) (err error) {
+func (p *TripEventsPublisher) Publish(ctx context.Context, event model.OutboxEvent) (err error) {
 	ctx, span := p.tracer.Start(ctx, "publish", trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(attribute.String("messaging.destination.name", p.topic)))
 	defer span.End()
@@ -51,24 +50,18 @@ func (p *TripEventsPublisher) PublishTripCompleted(ctx context.Context, event mo
 		p.published.Add(ctx, 1, metric.WithAttributes(attribute.String("event_type", event.EventType), attribute.String("result", result)))
 		p.duration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(attribute.String("messaging.destination.name", p.topic)))
 	}()
-	event.StartedAt = event.StartedAt.UTC()
-	event.FinishedAt = event.FinishedAt.UTC()
-	event.OccurredAt = event.OccurredAt.UTC()
-	payload, err := json.Marshal(event)
-	if err != nil {
-		return fmt.Errorf("encode trip completed event: %w", err)
-	}
-	headers := []kgo.RecordHeader{
-		{Key: "event_type", Value: []byte(event.EventType)},
-		{Key: "event_id", Value: []byte(event.EventID)},
-		{Key: "content-type", Value: []byte("application/json")},
-	}
 	carrier := propagation.MapCarrier{}
 	propagation.TraceContext{}.Inject(ctx, carrier)
+	headers := make([]kgo.RecordHeader, 0, 3+len(carrier))
+	headers = append(headers,
+		kgo.RecordHeader{Key: "event_type", Value: []byte(event.EventType)},
+		kgo.RecordHeader{Key: "event_id", Value: []byte(event.ID)},
+		kgo.RecordHeader{Key: "content-type", Value: []byte("application/json")},
+	)
 	for key, value := range carrier {
 		headers = append(headers, kgo.RecordHeader{Key: key, Value: []byte(value)})
 	}
-	err = p.publisher.publish(ctx, kgo.Record{Topic: p.topic, Key: []byte(event.TripID), Value: payload, Headers: headers})
+	err = p.publisher.publish(ctx, kgo.Record{Topic: p.topic, Key: []byte(event.AggregateID), Value: event.Payload, Headers: headers})
 	if err != nil {
 		return fmt.Errorf("publish trip completed event: %w", err)
 	}

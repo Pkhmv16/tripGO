@@ -16,6 +16,7 @@ import (
 	"github.com/Pkhmv16/tripGO/internal/domain/trip"
 	"github.com/Pkhmv16/tripGO/internal/gateway/push"
 	pushv1 "github.com/Pkhmv16/tripGO/internal/generated/push/v1"
+	"github.com/Pkhmv16/tripGO/internal/infra/circuitbreaker"
 	"github.com/Pkhmv16/tripGO/internal/infra/ratelimit"
 	"github.com/Pkhmv16/tripGO/internal/infra/retry"
 )
@@ -109,7 +110,11 @@ func newGRPCGateway(t *testing.T, handler func(context.Context, *pushv1.SendPush
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway, err := push.NewGRPC(listener.Addr().String(), timeout, policy, limiter, nil)
+	breaker, err := circuitbreaker.New(3, time.Second, 2, circuitbreaker.Options{IsFailure: push.IsBreakerFailure})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := push.NewGRPC(listener.Addr().String(), timeout, policy, limiter, breaker, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

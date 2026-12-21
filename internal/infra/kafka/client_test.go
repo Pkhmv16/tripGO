@@ -31,7 +31,7 @@ func TestPublisherTimesOutWithoutBrokerResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = publisher.PublishTripCompleted(t.Context(), model.TripCompletedEvent{EventType: model.TripCompletedEventType})
+	err = publisher.Publish(t.Context(), model.OutboxEvent{Payload: []byte("{}"), EventType: model.TripCompletedEventType})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("publish error = %v, want deadline exceeded", err)
 	}

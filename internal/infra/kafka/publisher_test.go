@@ -74,8 +74,8 @@ func TestPublishTripCompletedRetry(t *testing.T) {
 						calls = append(calls, time.Since(start))
 						return kgo.ProduceResults{{Record: record, Err: result}}
 					})
-				event := model.TripCompletedEvent{EventID: "same-id", EventType: model.TripCompletedEventType, TripID: "trip"}
-				err = publisher.PublishTripCompleted(t.Context(), event)
+				event := model.OutboxEvent{ID: "same-id", EventType: model.TripCompletedEventType, AggregateID: "trip", Payload: []byte("{}")}
+				err = publisher.Publish(t.Context(), event)
 				if !errors.Is(err, tt.wantErr) || !slices.Equal(calls, tt.calls) {
 					t.Fatalf("err %v, attempts at %v, want %v at %v", err, calls, tt.wantErr, tt.calls)
 				}

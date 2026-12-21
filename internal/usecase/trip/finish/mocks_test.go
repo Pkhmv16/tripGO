@@ -147,42 +147,42 @@ func (mr *MocktxManagerMockRecorder) Do(arg0, arg1 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Do", reflect.TypeOf((*MocktxManager)(nil).Do), arg0, arg1)
 }
 
-// MockeventPublisher is a mock of eventPublisher interface.
-type MockeventPublisher struct {
+// MockoutboxRepository is a mock of outboxRepository interface.
+type MockoutboxRepository struct {
 	ctrl     *gomock.Controller
-	recorder *MockeventPublisherMockRecorder
+	recorder *MockoutboxRepositoryMockRecorder
 	isgomock struct{}
 }
 
-// MockeventPublisherMockRecorder is the mock recorder for MockeventPublisher.
-type MockeventPublisherMockRecorder struct {
-	mock *MockeventPublisher
+// MockoutboxRepositoryMockRecorder is the mock recorder for MockoutboxRepository.
+type MockoutboxRepositoryMockRecorder struct {
+	mock *MockoutboxRepository
 }
 
-// NewMockeventPublisher creates a new mock instance.
-func NewMockeventPublisher(ctrl *gomock.Controller) *MockeventPublisher {
-	mock := &MockeventPublisher{ctrl: ctrl}
-	mock.recorder = &MockeventPublisherMockRecorder{mock}
+// NewMockoutboxRepository creates a new mock instance.
+func NewMockoutboxRepository(ctrl *gomock.Controller) *MockoutboxRepository {
+	mock := &MockoutboxRepository{ctrl: ctrl}
+	mock.recorder = &MockoutboxRepositoryMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockeventPublisher) EXPECT() *MockeventPublisherMockRecorder {
+func (m *MockoutboxRepository) EXPECT() *MockoutboxRepositoryMockRecorder {
 	return m.recorder
 }
 
-// PublishTripCompleted mocks base method.
-func (m *MockeventPublisher) PublishTripCompleted(arg0 context.Context, arg1 model.TripCompletedEvent) error {
+// Save mocks base method.
+func (m *MockoutboxRepository) Save(arg0 context.Context, arg1 model.OutboxEvent) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PublishTripCompleted", arg0, arg1)
+	ret := m.ctrl.Call(m, "Save", arg0, arg1)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// PublishTripCompleted indicates an expected call of PublishTripCompleted.
-func (mr *MockeventPublisherMockRecorder) PublishTripCompleted(arg0, arg1 any) *gomock.Call {
+// Save indicates an expected call of Save.
+func (mr *MockoutboxRepositoryMockRecorder) Save(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishTripCompleted", reflect.TypeOf((*MockeventPublisher)(nil).PublishTripCompleted), arg0, arg1)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Save", reflect.TypeOf((*MockoutboxRepository)(nil).Save), arg0, arg1)
 }
 
 // MockidGenerator is a mock of idGenerator interface.

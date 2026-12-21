@@ -4,8 +4,25 @@ import (
 	"context"
 	"fmt"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"github.com/Pkhmv16/tripGO/internal/infra/circuitbreaker"
 )
+
+func NewBreakerObserver(meter metric.Meter, operation string) (func(context.Context, circuitbreaker.State, circuitbreaker.State), error) {
+	transitions, err := meter.Int64Counter("tripgo.circuitbreaker.transitions")
+	if err != nil {
+		return nil, fmt.Errorf("create circuit breaker transitions metric: %w", err)
+	}
+	return func(ctx context.Context, from, to circuitbreaker.State) {
+		transitions.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("operation", operation),
+			attribute.String("from", string(from)),
+			attribute.String("to", string(to)),
+		))
+	}, nil
+}
 
 type PositionMetrics struct {
 	StaleChecks      metric.Int64Counter

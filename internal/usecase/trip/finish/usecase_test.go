@@ -2,6 +2,7 @@ package finish_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -26,7 +27,7 @@ type fixture struct {
 	repo        *MocktripRepository
 	history     *MocktripStatusChangeRepository
 	tx          *MocktxManager
-	publisher   *MockeventPublisher
+	outbox      *MockoutboxRepository
 	ids         *MockidGenerator
 	log         *Mocklogger
 	txCtx       context.Context
@@ -38,17 +39,25 @@ type fixture struct {
 
 const testEventID = "9f1d2c8e-4b3a-4c1f-8e2d-77c0b5a1e934"
 
-func (f *fixture) publish(result error) {
+func (f *fixture) saveEvent(result error) *gomock.Call {
 	f.ids.EXPECT().Generate().Return(testEventID)
-	f.publisher.EXPECT().PublishTripCompleted(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(ctx context.Context, event model.TripCompletedEvent) error {
-			if !f.txCompleted || ctx.Value(transactionContextKey{}) != nil {
-				f.t.Fatal("event was published before commit or inside the transaction")
+	return f.outbox.EXPECT().Save(f.txCtx, gomock.Any()).
+		DoAndReturn(func(_ context.Context, record model.OutboxEvent) error {
+			if f.txCompleted {
+				f.t.Fatal("outbox write after commit")
+			}
+			if record.ID != testEventID || record.AggregateType != "trip" ||
+				record.AggregateID != string(f.updated.Id) || record.EventType != model.TripCompletedEventType {
+				f.t.Fatalf("unexpected outbox record: %+v", record)
+			}
+			var event model.TripCompletedEvent
+			if err := json.Unmarshal(record.Payload, &event); err != nil {
+				f.t.Fatal(err)
 			}
 			want := model.TripCompletedEvent{
 				EventID: testEventID, EventType: model.TripCompletedEventType,
 				TripID: f.updated.Id, UserID: f.updated.UserId, DriverID: f.updated.DriverId, Price: f.updated.Price,
-				StartedAt: f.updated.StartedAt.UTC(), FinishedAt: f.updated.FinishedAt.UTC(), OccurredAt: event.OccurredAt,
+				StartedAt: f.updated.StartedAt.UTC(), FinishedAt: f.updated.FinishedAt.UTC(), OccurredAt: f.updated.FinishedAt.UTC(),
 			}
 			if !reflect.DeepEqual(event, want) || event.OccurredAt.IsZero() || event.OccurredAt.Location() != time.UTC {
 				f.t.Errorf("event = %+v, want %+v with occurred_at in UTC", event, want)
@@ -136,17 +145,13 @@ func TestUsecaseFinishTrip(t *testing.T) {
 	}{
 		{name: "active trip", trip: active, setup: func(f *fixture) {
 			f.transaction(nil, nil)
-			gomock.InOrder(f.readTrip(), f.updateTrip(nil), f.saveHistory(nil))
+			gomock.InOrder(f.readTrip(), f.updateTrip(nil), f.saveHistory(nil), f.saveEvent(nil))
 			f.logSuccess()
-			f.publish(nil)
 		}},
-		{name: "publish failure preserves success", trip: active, setup: func(f *fixture) {
-			f.transaction(nil, nil)
-			gomock.InOrder(f.readTrip(), f.updateTrip(nil), f.saveHistory(nil))
-			f.logSuccess()
-			f.publish(dependencyErr)
-			f.log.EXPECT().ErrorContext(gomock.Any(), "trip completed event publish failed",
-				"trip_id", "trip-id", "event_id", testEventID, "error", dependencyErr)
+		{name: "outbox insert error", trip: active, wantErr: dependencyErr, setup: func(f *fixture) {
+			f.transaction(dependencyErr, dependencyErr)
+			gomock.InOrder(f.readTrip(), f.updateTrip(nil), f.saveHistory(nil), f.saveEvent(dependencyErr))
+			f.logFailure(dependencyErr)
 		}},
 		{name: "completed trip", trip: completed, setup: rejectStatus, wantErr: domaintrip.ErrTripAlreadyCompleted, unchanged: true},
 		{name: "unknown status", trip: unknown, setup: rejectStatus, wantErr: domaintrip.ErrTripAlreadyCompleted, unchanged: true},
@@ -175,7 +180,7 @@ func TestUsecaseFinishTrip(t *testing.T) {
 		}},
 		{name: "transaction commit error", trip: active, wantErr: dependencyErr, setup: func(f *fixture) {
 			f.transaction(nil, dependencyErr)
-			gomock.InOrder(f.readTrip(), f.updateTrip(nil), f.saveHistory(nil))
+			gomock.InOrder(f.readTrip(), f.updateTrip(nil), f.saveHistory(nil), f.saveEvent(nil))
 			f.logFailure(dependencyErr)
 		}},
 	}
@@ -189,11 +194,11 @@ func TestUsecaseFinishTrip(t *testing.T) {
 			f := &fixture{
 				t: t, repo: NewMocktripRepository(ctrl), history: NewMocktripStatusChangeRepository(ctrl),
 				tx: NewMocktxManager(ctrl), log: NewMocklogger(ctrl), original: &original, snapshot: tt.trip,
-				publisher: NewMockeventPublisher(ctrl), ids: NewMockidGenerator(ctrl),
+				outbox: NewMockoutboxRepository(ctrl), ids: NewMockidGenerator(ctrl),
 				txCtx: context.WithValue(ctx, transactionContextKey{}, "transaction"),
 			}
 			tt.setup(f)
-			uc := finish.New(f.repo, f.history, f.tx, f.publisher, f.ids, f.log, tracer, metricnoop.Int64Counter{})
+			uc := finish.New(f.repo, f.history, f.tx, f.outbox, f.ids, f.log, tracer, metricnoop.Int64Counter{})
 			before := time.Now().Truncate(time.Microsecond)
 			got, err := uc.FinishTrip(ctx, string(original.Id))
 			assertUsecaseSpan(t, recorder, parent, tt.wantErr)

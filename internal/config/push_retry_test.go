@@ -5,6 +5,29 @@ import (
 	"time"
 )
 
+func TestPushBreakerConfig(t *testing.T) {
+	t.Setenv("PUSH_GRPC_ADDR", "localhost:25905")
+	t.Setenv("PUSH_BREAKER_FAILURES", "5")
+	t.Setenv("PUSH_BREAKER_OPEN_DURATION", "15s")
+	t.Setenv("PUSH_BREAKER_SUCCESSES", "3")
+	var cfg Config
+	if err := cfg.loadPositionPolling(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PushBreakerFailures != 5 || cfg.PushBreakerOpenFor != 15*time.Second || cfg.PushBreakerSuccesses != 3 {
+		t.Fatal("unexpected push breaker settings")
+	}
+	for _, key := range []string{"PUSH_BREAKER_FAILURES", "PUSH_BREAKER_OPEN_DURATION", "PUSH_BREAKER_SUCCESSES"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "0")
+			var invalid Config
+			if err := invalid.loadPositionPolling(); err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
+	}
+}
+
 func TestPushRetryConfig(t *testing.T) {
 	const (
 		multiplier = "PUSH_BACKOFF_MULTIPLIER"

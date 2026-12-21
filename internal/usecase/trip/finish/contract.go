@@ -19,8 +19,8 @@ type txManager interface {
 	Do(context.Context, func(context.Context) error) error
 }
 
-type eventPublisher interface {
-	PublishTripCompleted(context.Context, model.TripCompletedEvent) error
+type outboxRepository interface {
+	Save(context.Context, model.OutboxEvent) error
 }
 
 type idGenerator interface {

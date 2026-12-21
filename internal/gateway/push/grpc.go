@@ -13,6 +13,7 @@ import (
 
 	"github.com/Pkhmv16/tripGO/internal/domain/trip"
 	pushv1 "github.com/Pkhmv16/tripGO/internal/generated/push/v1"
+	"github.com/Pkhmv16/tripGO/internal/infra/circuitbreaker"
 	"github.com/Pkhmv16/tripGO/internal/infra/retry"
 )
 
@@ -26,9 +27,10 @@ type GRPCGateway struct {
 	timeout time.Duration
 	policy  retry.Policy
 	limiter rateLimiter
+	breaker *circuitbreaker.Breaker
 }
 
-func NewGRPC(address string, timeout time.Duration, policy retry.Policy, limiter rateLimiter, interceptor grpc.UnaryClientInterceptor) (*GRPCGateway, error) {
+func NewGRPC(address string, timeout time.Duration, policy retry.Policy, limiter rateLimiter, breaker *circuitbreaker.Breaker, interceptor grpc.UnaryClientInterceptor) (*GRPCGateway, error) {
 	conn, err := grpc.NewClient(address,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDisableRetry(),
@@ -37,7 +39,7 @@ func NewGRPC(address string, timeout time.Duration, policy retry.Policy, limiter
 	if err != nil {
 		return nil, fmt.Errorf("create push gRPC client: %w", err)
 	}
-	return &GRPCGateway{conn: conn, client: pushv1.NewPushServiceClient(conn), timeout: timeout, policy: policy, limiter: limiter}, nil
+	return &GRPCGateway{conn: conn, client: pushv1.NewPushServiceClient(conn), timeout: timeout, policy: policy, limiter: limiter, breaker: breaker}, nil
 }
 
 func (g *GRPCGateway) RequestPosition(ctx context.Context, candidate trip.PositionCandidate) error {
@@ -48,13 +50,17 @@ func (g *GRPCGateway) RequestPosition(ctx context.Context, candidate trip.Positi
 		Kind: pushv1.PushKind_PUSH_KIND_REQUEST_POSITION,
 		Data: map[string]string{"trip_id": string(candidate.TripID)},
 	}
-	err := g.policy.Do(ctx, func(ctx context.Context) error {
-		if err := g.limiter.Wait(ctx); err != nil {
-			return err
-		}
-		var header, trailer metadata.MD
-		_, err := g.client.SendPush(ctx, request, grpc.Header(&header), grpc.Trailer(&trailer))
-		return withRetryAfter(err, header, trailer)
+	policy := g.policy
+	policy.CanRetry = func() bool { return g.breaker.State() != circuitbreaker.Open }
+	err := policy.Do(ctx, func(ctx context.Context) error {
+		return g.breaker.Do(ctx, func(ctx context.Context) error {
+			if err := g.limiter.Wait(ctx); err != nil {
+				return err
+			}
+			var header, trailer metadata.MD
+			_, err := g.client.SendPush(ctx, request, grpc.Header(&header), grpc.Trailer(&trailer))
+			return withRetryAfter(err, header, trailer)
+		})
 	})
 	if err != nil {
 		if ctx.Err() != nil {

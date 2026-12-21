@@ -22,6 +22,15 @@ func (e *rateLimitError) Unwrap() error {
 	return e.error
 }
 
+func IsBreakerFailure(err error) bool {
+	switch status.Code(err) {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.Internal:
+		return true
+	default:
+		return false
+	}
+}
+
 func Classify(err error) retry.Decision {
 	switch status.Code(err) {
 	case codes.Unavailable, codes.DeadlineExceeded:

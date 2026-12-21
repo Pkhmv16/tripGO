@@ -31,6 +31,8 @@ type Config struct {
 	ConsumerLagTimeout     time.Duration
 	BrokerPublishTimeout   time.Duration
 	BrokerRetry            RetryConfig
+	OutboxPollInterval     time.Duration
+	OutboxBatchSize        int
 	PositionCheckInterval  time.Duration
 	PositionStaleAfter     time.Duration
 	PositionWorkers        int
@@ -40,6 +42,9 @@ type Config struct {
 	PushRequestTimeout     time.Duration
 	PushRateLimitRPS       int
 	PushRateLimitBurst     int
+	PushBreakerFailures    int
+	PushBreakerOpenFor     time.Duration
+	PushBreakerSuccesses   int
 	PushRetry              RetryConfig
 	OTelEndpoint           string
 	OTelProtocol           string
@@ -231,6 +236,14 @@ func (cfg *Config) loadKafka() error {
 	if err != nil {
 		return err
 	}
+	cfg.OutboxPollInterval, err = readPositiveDuration("OUTBOX_POLL_INTERVAL", time.Second)
+	if err != nil {
+		return err
+	}
+	cfg.OutboxBatchSize, err = readPositiveInt("OUTBOX_BATCH_SIZE", 100)
+	if err != nil {
+		return err
+	}
 	return cfg.BrokerRetry.load("BROKER")
 }
 
@@ -269,6 +282,18 @@ func (cfg *Config) loadPositionPolling() error {
 		return err
 	}
 	cfg.PushRateLimitBurst, err = readPositiveInt("PUSH_RATE_LIMIT_BURST", 40)
+	if err != nil {
+		return err
+	}
+	cfg.PushBreakerFailures, err = readPositiveInt("PUSH_BREAKER_FAILURES", 3)
+	if err != nil {
+		return err
+	}
+	cfg.PushBreakerOpenFor, err = readPositiveDuration("PUSH_BREAKER_OPEN_DURATION", 10*time.Second)
+	if err != nil {
+		return err
+	}
+	cfg.PushBreakerSuccesses, err = readPositiveInt("PUSH_BREAKER_SUCCESSES", 2)
 	if err != nil {
 		return err
 	}
